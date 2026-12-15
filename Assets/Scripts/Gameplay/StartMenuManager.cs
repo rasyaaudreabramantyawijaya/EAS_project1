@@ -333,6 +333,8 @@ public class StartMenuManager : MonoBehaviour
         var txt = CreateText("Label", go.transform, label, 22, TextLight, TextAnchor.MiddleCenter, FontStyle.Bold);
         StretchFull(txt.rectTransform);
 
+        go.AddComponent<MenuButtonAnimator>();
+
         return btn;
     }
 
@@ -616,5 +618,38 @@ public class StartMenuManager : MonoBehaviour
         rect.pivot = new Vector2(0.5f, 0.5f);
         rect.anchoredPosition = pos;
         rect.sizeDelta = size;
+    }
+
+    private class MenuButtonAnimator : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerDownHandler, IPointerUpHandler
+    {
+        private Vector3 _targetScale = Vector3.one;
+        private bool _isHovered;
+
+        private void Update()
+        {
+            transform.localScale = Vector3.Lerp(transform.localScale, _targetScale, Time.unscaledDeltaTime * 14f);
+        }
+
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+            _isHovered = true;
+            _targetScale = Vector3.one * 1.07f;
+        }
+
+        public void OnPointerExit(PointerEventData eventData)
+        {
+            _isHovered = false;
+            _targetScale = Vector3.one;
+        }
+
+        public void OnPointerDown(PointerEventData eventData)
+        {
+            _targetScale = Vector3.one * 0.95f;
+        }
+
+        public void OnPointerUp(PointerEventData eventData)
+        {
+            _targetScale = _isHovered ? Vector3.one * 1.07f : Vector3.one;
+        }
     }
 }
