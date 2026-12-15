@@ -15,7 +15,7 @@ public class StartMenuManager : MonoBehaviour
 {
     [Header("Scene Settings")]
     [Tooltip("Jika aktif, Start Menu berjalan langsung di atas scene gameplay (3D live background) tanpa reload scene.")]
-    [SerializeField] private bool overlayOnCurrentScene = true;
+    [SerializeField] private bool overlayOnCurrentScene = false;
     [SerializeField] private string gameplaySceneName = "PolytopeGameEnvironment";
     [SerializeField] private float skyRotationSpeed = 1.8f;
 
