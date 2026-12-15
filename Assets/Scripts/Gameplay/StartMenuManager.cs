@@ -377,7 +377,7 @@ public class StartMenuManager : MonoBehaviour
             rawImg.raycastTarget = false;
 
             var fitter = bgGo.GetComponent<AspectRatioFitter>();
-            fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+            fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
             fitter.aspectRatio = (float)bgTex.width / Mathf.Max(1, bgTex.height);
 
             var subtleTint = CreatePanel("SubtleTint", root, new Color(0.03f, 0.03f, 0.05f, 0.25f));
