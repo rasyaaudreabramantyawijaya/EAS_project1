@@ -365,47 +365,69 @@ public class StartMenuManager : MonoBehaviour
 
     private void BuildProceduralSunsetBackground(RectTransform root)
     {
-        // 1. Sky gradient (twilight indigo -> dusk purple -> burnt amber -> golden horizon)
-        var skyGo = new GameObject("SunsetSky", typeof(RectTransform), typeof(RawImage));
-        skyGo.transform.SetParent(root, false);
-        StretchFull(skyGo.GetComponent<RectTransform>());
-        var skyImg = skyGo.GetComponent<RawImage>();
-        skyImg.texture = CreateSunsetGradientTexture();
-        skyImg.raycastTarget = false;
+        Texture2D bgTex = Resources.Load<Texture2D>("StartMenuBg");
+        if (bgTex != null)
+        {
+            var bgGo = new GameObject("StartMenuBgImage", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
+            bgGo.transform.SetParent(root, false);
+            StretchFull(bgGo.GetComponent<RectTransform>());
 
-        // 2. Glowing Sun & Halo on the right-center horizon
-        var glowTex = CreateRadialGlowTexture();
-        var sunGlowGo = new GameObject("SunGlow", typeof(RectTransform), typeof(RawImage));
-        sunGlowGo.transform.SetParent(root, false);
-        _sunGlowRect = sunGlowGo.GetComponent<RectTransform>();
-        SetRect(_sunGlowRect, new Vector2(0.68f, 0.34f), new Vector2(0.68f, 0.34f), Vector2.zero, new Vector2(680f, 680f));
-        var sunGlowImg = sunGlowGo.GetComponent<RawImage>();
-        sunGlowImg.texture = glowTex;
-        sunGlowImg.color = new Color(1f, 0.72f, 0.28f, 0.85f);
-        sunGlowImg.raycastTarget = false;
+            var rawImg = bgGo.GetComponent<RawImage>();
+            rawImg.texture = bgTex;
+            rawImg.raycastTarget = false;
 
-        var sunCoreGo = new GameObject("SunCore", typeof(RectTransform), typeof(RawImage));
-        sunCoreGo.transform.SetParent(root, false);
-        SetRect(sunCoreGo.GetComponent<RectTransform>(), new Vector2(0.68f, 0.34f), new Vector2(0.68f, 0.34f), Vector2.zero, new Vector2(210f, 210f));
-        var sunCoreImg = sunCoreGo.GetComponent<RawImage>();
-        sunCoreImg.texture = glowTex;
-        sunCoreImg.color = new Color(1f, 0.95f, 0.78f, 0.98f);
-        sunCoreImg.raycastTarget = false;
+            var fitter = bgGo.GetComponent<AspectRatioFitter>();
+            fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+            fitter.aspectRatio = (float)bgTex.width / Mathf.Max(1, bgTex.height);
 
-        // 3. Layered dark mountain silhouettes
-        var farHill = CreatePanel("FarHorizon", root, new Color(0.11f, 0.08f, 0.14f, 0.85f));
-        farHill.anchorMin = new Vector2(0f, 0f);
-        farHill.anchorMax = new Vector2(1f, 0.28f);
-        farHill.offsetMin = Vector2.zero;
-        farHill.offsetMax = Vector2.zero;
-        farHill.GetComponent<Image>().raycastTarget = false;
+            var subtleTint = CreatePanel("SubtleTint", root, new Color(0.03f, 0.03f, 0.05f, 0.25f));
+            StretchFull(subtleTint);
+            subtleTint.GetComponent<Image>().raycastTarget = false;
+        }
+        else
+        {
+            // 1. Sky gradient (twilight indigo -> dusk purple -> burnt amber -> golden horizon)
+            var skyGo = new GameObject("SunsetSky", typeof(RectTransform), typeof(RawImage));
+            skyGo.transform.SetParent(root, false);
+            StretchFull(skyGo.GetComponent<RectTransform>());
+            var skyImg = skyGo.GetComponent<RawImage>();
+            skyImg.texture = CreateSunsetGradientTexture();
+            skyImg.raycastTarget = false;
 
-        var nearHill = CreatePanel("NearHorizon", root, new Color(0.05f, 0.04f, 0.07f, 0.96f));
-        nearHill.anchorMin = new Vector2(0f, 0f);
-        nearHill.anchorMax = new Vector2(1f, 0.16f);
-        nearHill.offsetMin = Vector2.zero;
-        nearHill.offsetMax = Vector2.zero;
-        nearHill.GetComponent<Image>().raycastTarget = false;
+            // 2. Glowing Sun & Halo on the right-center horizon
+            var glowTex = CreateRadialGlowTexture();
+            var sunGlowGo = new GameObject("SunGlow", typeof(RectTransform), typeof(RawImage));
+            sunGlowGo.transform.SetParent(root, false);
+            _sunGlowRect = sunGlowGo.GetComponent<RectTransform>();
+            SetRect(_sunGlowRect, new Vector2(0.68f, 0.34f), new Vector2(0.68f, 0.34f), Vector2.zero, new Vector2(680f, 680f));
+            var sunGlowImg = sunGlowGo.GetComponent<RawImage>();
+            sunGlowImg.texture = glowTex;
+            sunGlowImg.color = new Color(1f, 0.72f, 0.28f, 0.85f);
+            sunGlowImg.raycastTarget = false;
+
+            var sunCoreGo = new GameObject("SunCore", typeof(RectTransform), typeof(RawImage));
+            sunCoreGo.transform.SetParent(root, false);
+            SetRect(sunCoreGo.GetComponent<RectTransform>(), new Vector2(0.68f, 0.34f), new Vector2(0.68f, 0.34f), Vector2.zero, new Vector2(210f, 210f));
+            var sunCoreImg = sunCoreGo.GetComponent<RawImage>();
+            sunCoreImg.texture = glowTex;
+            sunCoreImg.color = new Color(1f, 0.95f, 0.78f, 0.98f);
+            sunCoreImg.raycastTarget = false;
+
+            // 3. Layered dark mountain silhouettes
+            var farHill = CreatePanel("FarHorizon", root, new Color(0.11f, 0.08f, 0.14f, 0.85f));
+            farHill.anchorMin = new Vector2(0f, 0f);
+            farHill.anchorMax = new Vector2(1f, 0.28f);
+            farHill.offsetMin = Vector2.zero;
+            farHill.offsetMax = Vector2.zero;
+            farHill.GetComponent<Image>().raycastTarget = false;
+
+            var nearHill = CreatePanel("NearHorizon", root, new Color(0.05f, 0.04f, 0.07f, 0.96f));
+            nearHill.anchorMin = new Vector2(0f, 0f);
+            nearHill.anchorMax = new Vector2(1f, 0.16f);
+            nearHill.offsetMin = Vector2.zero;
+            nearHill.offsetMax = Vector2.zero;
+            nearHill.GetComponent<Image>().raycastTarget = false;
+        }
 
         // 4. Drifting golden embers
         for (int i = 0; i < 28; i++)
