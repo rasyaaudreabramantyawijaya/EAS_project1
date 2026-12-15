@@ -14,7 +14,10 @@ using UnityEngine.InputSystem.UI;
 public class StartMenuManager : MonoBehaviour
 {
     [Header("Scene Settings")]
+    [Tooltip("Jika aktif, Start Menu berjalan langsung di atas scene gameplay (3D live background) tanpa reload scene.")]
+    [SerializeField] private bool overlayOnCurrentScene = true;
     [SerializeField] private string gameplaySceneName = "PolytopeGameEnvironment";
+    [SerializeField] private float skyRotationSpeed = 1.8f;
 
     [Header("Title Settings")]
     [SerializeField] private string gameTitle = "CHRONICLES OF RIVERSIDE";
@@ -33,11 +36,14 @@ public class StartMenuManager : MonoBehaviour
     private static readonly Color TextLight = new Color(0.94f, 0.92f, 0.86f, 1f);
     private static readonly Color TextMuted = new Color(0.68f, 0.65f, 0.58f, 1f);
 
+    private Canvas _menuCanvas;
     private RectTransform _mainPanel;
     private RectTransform _settingsPanel;
     private Slider _volumeSlider;
     private Text _volumeValueTxt;
     private Font _defaultFont;
+    private bool _isMenuActive = true;
+    private readonly System.Collections.Generic.List<Behaviour> _pausedBehaviours = new System.Collections.Generic.List<Behaviour>();
 
     private void Awake()
     {
@@ -56,6 +62,39 @@ public class StartMenuManager : MonoBehaviour
         BuildUI(savedVol);
     }
 
+    private void Start()
+    {
+        if (!overlayOnCurrentScene) return;
+
+        // Tahan kontrol player & HUD selama Start Menu aktif, sementara langit 3D tetap bergerak
+        var playerCtrl = FindFirstObjectByType<ThirdPersonPlayerController>();
+        if (playerCtrl != null && playerCtrl.enabled)
+        {
+            playerCtrl.enabled = false;
+            _pausedBehaviours.Add(playerCtrl);
+        }
+
+        if (GameUIManager.Instance != null && GameUIManager.Instance.enabled)
+        {
+            GameUIManager.Instance.enabled = false;
+            _pausedBehaviours.Add(GameUIManager.Instance);
+        }
+
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    private void Update()
+    {
+        if (!_isMenuActive) return;
+
+        if (RenderSettings.skybox != null && RenderSettings.skybox.HasProperty("_Rotation"))
+        {
+            float rot = RenderSettings.skybox.GetFloat("_Rotation");
+            RenderSettings.skybox.SetFloat("_Rotation", (rot + skyRotationSpeed * Time.unscaledDeltaTime) % 360f);
+        }
+    }
+
     private void EnsureEventSystem()
     {
         if (FindFirstObjectByType<EventSystem>() != null) return;
@@ -72,9 +111,9 @@ public class StartMenuManager : MonoBehaviour
     private void BuildUI(float initialVolume)
     {
         var canvasGo = new GameObject("StartMenuCanvas");
-        var canvas = canvasGo.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 100;
+        _menuCanvas = canvasGo.AddComponent<Canvas>();
+        _menuCanvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        _menuCanvas.sortingOrder = 100;
 
         var scaler = canvasGo.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
@@ -83,31 +122,34 @@ public class StartMenuManager : MonoBehaviour
 
         canvasGo.AddComponent<GraphicRaycaster>();
 
-        RectTransform root = canvas.GetComponent<RectTransform>();
+        RectTransform root = _menuCanvas.GetComponent<RectTransform>();
 
-        // Fullscreen dark backdrop + optional gameplay screenshot background
-        var bg = CreatePanel("Backdrop", root, BgDark);
-        StretchFull(bg);
-
-        Texture2D bgTex = Resources.Load<Texture2D>("StartMenuBg");
-        if (bgTex != null)
+        if (!overlayOnCurrentScene)
         {
-            var bgImgGo = new GameObject("BackgroundImage", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
-            bgImgGo.transform.SetParent(root, false);
-            var bgRect = bgImgGo.GetComponent<RectTransform>();
-            StretchFull(bgRect);
+            // Fullscreen dark backdrop + optional gameplay screenshot background
+            var bg = CreatePanel("Backdrop", root, BgDark);
+            StretchFull(bg);
 
-            var rawImg = bgImgGo.GetComponent<RawImage>();
-            rawImg.texture = bgTex;
-            rawImg.raycastTarget = false;
+            Texture2D bgTex = Resources.Load<Texture2D>("StartMenuBg");
+            if (bgTex != null)
+            {
+                var bgImgGo = new GameObject("BackgroundImage", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
+                bgImgGo.transform.SetParent(root, false);
+                var bgRect = bgImgGo.GetComponent<RectTransform>();
+                StretchFull(bgRect);
 
-            var fitter = bgImgGo.GetComponent<AspectRatioFitter>();
-            fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
-            fitter.aspectRatio = (float)bgTex.width / Mathf.Max(1, bgTex.height);
+                var rawImg = bgImgGo.GetComponent<RawImage>();
+                rawImg.texture = bgTex;
+                rawImg.raycastTarget = false;
 
-            var darkOverlay = CreatePanel("DarkOverlay", root, BgOverlayTint);
-            StretchFull(darkOverlay);
-            darkOverlay.GetComponent<Image>().raycastTarget = false;
+                var fitter = bgImgGo.GetComponent<AspectRatioFitter>();
+                fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+                fitter.aspectRatio = (float)bgTex.width / Mathf.Max(1, bgTex.height);
+
+                var darkOverlay = CreatePanel("DarkOverlay", root, BgOverlayTint);
+                StretchFull(darkOverlay);
+                darkOverlay.GetComponent<Image>().raycastTarget = false;
+            }
         }
 
         // Decorative outer gold border
@@ -175,6 +217,23 @@ public class StartMenuManager : MonoBehaviour
 
     private void OnPlayClicked()
     {
+        if (overlayOnCurrentScene)
+        {
+            _isMenuActive = false;
+            if (_menuCanvas != null)
+                _menuCanvas.gameObject.SetActive(false);
+
+            foreach (var b in _pausedBehaviours)
+            {
+                if (b != null) b.enabled = true;
+            }
+            _pausedBehaviours.Clear();
+
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+            return;
+        }
+
         SceneManager.LoadScene(gameplaySceneName);
     }
 

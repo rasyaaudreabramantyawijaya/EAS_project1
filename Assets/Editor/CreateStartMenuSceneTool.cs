@@ -9,6 +9,22 @@ public static class CreateStartMenuSceneTool
     private const string StartMenuScenePath = "Assets/Scenes/StartMenu.unity";
     private const string GameplayScenePath = "Assets/Scenes/PolytopeGameEnvironment.unity";
 
+    [MenuItem("Tools/EAS/Add Start Menu To Current Scene")]
+    public static void AddStartMenuToCurrentScene()
+    {
+        if (Object.FindFirstObjectByType<StartMenuManager>() == null)
+        {
+            var menuGo = new GameObject("StartMenuManager");
+            menuGo.AddComponent<StartMenuManager>();
+            EditorSceneManager.MarkSceneDirty(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
+        }
+
+        EditorUtility.DisplayDialog(
+            "Start Menu Added",
+            "StartMenuManager berhasil ditambahkan ke scene aktif.\n\nSimpan scene (Ctrl+S) lalu tekan Play!",
+            "OK");
+    }
+
     [MenuItem("Tools/EAS/Create Start Menu Scene")]
     public static void CreateStartMenuScene()
     {
