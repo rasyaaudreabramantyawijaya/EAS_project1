@@ -365,9 +365,25 @@ public class StartMenuManager : MonoBehaviour
 
     private void BuildProceduralSunsetBackground(RectTransform root)
     {
+        // Always draw the procedural sunset sky gradient as the base so there are no empty black bars
+        var skyGo = new GameObject("SunsetSky", typeof(RectTransform), typeof(RawImage));
+        skyGo.transform.SetParent(root, false);
+        StretchFull(skyGo.GetComponent<RectTransform>());
+        var skyImg = skyGo.GetComponent<RawImage>();
+        skyImg.texture = CreateSunsetGradientTexture();
+        skyImg.raycastTarget = false;
+
         Texture2D bgTex = Resources.Load<Texture2D>("StartMenuBg");
         if (bgTex != null)
         {
+            // Ground fill at the bottom so the grass/earth area blends cleanly
+            var groundFill = CreatePanel("GroundFill", root, new Color(0.04f, 0.05f, 0.03f, 0.96f));
+            groundFill.anchorMin = new Vector2(0f, 0f);
+            groundFill.anchorMax = new Vector2(1f, 0.35f);
+            groundFill.offsetMin = Vector2.zero;
+            groundFill.offsetMax = Vector2.zero;
+            groundFill.GetComponent<Image>().raycastTarget = false;
+
             var bgGo = new GameObject("StartMenuBgImage", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
             bgGo.transform.SetParent(root, false);
             StretchFull(bgGo.GetComponent<RectTransform>());
@@ -375,24 +391,18 @@ public class StartMenuManager : MonoBehaviour
             var rawImg = bgGo.GetComponent<RawImage>();
             rawImg.texture = bgTex;
             rawImg.raycastTarget = false;
+            AddOutline(bgGo, GoldTrim, 2f);
 
             var fitter = bgGo.GetComponent<AspectRatioFitter>();
             fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
             fitter.aspectRatio = (float)bgTex.width / Mathf.Max(1, bgTex.height);
 
-            var subtleTint = CreatePanel("SubtleTint", root, new Color(0.03f, 0.03f, 0.05f, 0.25f));
+            var subtleTint = CreatePanel("SubtleTint", root, new Color(0.03f, 0.03f, 0.05f, 0.18f));
             StretchFull(subtleTint);
             subtleTint.GetComponent<Image>().raycastTarget = false;
         }
         else
         {
-            // 1. Sky gradient (twilight indigo -> dusk purple -> burnt amber -> golden horizon)
-            var skyGo = new GameObject("SunsetSky", typeof(RectTransform), typeof(RawImage));
-            skyGo.transform.SetParent(root, false);
-            StretchFull(skyGo.GetComponent<RectTransform>());
-            var skyImg = skyGo.GetComponent<RawImage>();
-            skyImg.texture = CreateSunsetGradientTexture();
-            skyImg.raycastTarget = false;
 
             // 2. Glowing Sun & Halo on the right-center horizon
             var glowTex = CreateRadialGlowTexture();
