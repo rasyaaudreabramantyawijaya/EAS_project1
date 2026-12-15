@@ -23,7 +23,8 @@ public class StartMenuManager : MonoBehaviour
     private const string VolumePrefKey = "MasterVolume";
 
     private static readonly Color BgDark = new Color(0.05f, 0.05f, 0.07f, 1f);
-    private static readonly Color PanelObsidian = new Color(0.08f, 0.08f, 0.11f, 0.94f);
+    private static readonly Color BgOverlayTint = new Color(0.04f, 0.04f, 0.06f, 0.50f);
+    private static readonly Color PanelObsidian = new Color(0.08f, 0.08f, 0.11f, 0.86f);
     private static readonly Color GoldTrim = new Color(0.82f, 0.66f, 0.32f, 1f);
     private static readonly Color GoldSoft = new Color(0.95f, 0.85f, 0.58f, 1f);
     private static readonly Color BtnNormal = new Color(0.14f, 0.13f, 0.18f, 0.96f);
@@ -84,9 +85,30 @@ public class StartMenuManager : MonoBehaviour
 
         RectTransform root = canvas.GetComponent<RectTransform>();
 
-        // Fullscreen dark backdrop
+        // Fullscreen dark backdrop + optional gameplay screenshot background
         var bg = CreatePanel("Backdrop", root, BgDark);
         StretchFull(bg);
+
+        Texture2D bgTex = Resources.Load<Texture2D>("StartMenuBg");
+        if (bgTex != null)
+        {
+            var bgImgGo = new GameObject("BackgroundImage", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
+            bgImgGo.transform.SetParent(root, false);
+            var bgRect = bgImgGo.GetComponent<RectTransform>();
+            StretchFull(bgRect);
+
+            var rawImg = bgImgGo.GetComponent<RawImage>();
+            rawImg.texture = bgTex;
+            rawImg.raycastTarget = false;
+
+            var fitter = bgImgGo.GetComponent<AspectRatioFitter>();
+            fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+            fitter.aspectRatio = (float)bgTex.width / Mathf.Max(1, bgTex.height);
+
+            var darkOverlay = CreatePanel("DarkOverlay", root, BgOverlayTint);
+            StretchFull(darkOverlay);
+            darkOverlay.GetComponent<Image>().raycastTarget = false;
+        }
 
         // Decorative outer gold border
         var outerFrame = CreatePanel("OuterFrame", root, Color.clear);
