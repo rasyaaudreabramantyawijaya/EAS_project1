@@ -44,6 +44,19 @@ public class StartMenuManager : MonoBehaviour
     private Font _defaultFont;
     private bool _isMenuActive = true;
     private readonly System.Collections.Generic.List<Behaviour> _pausedBehaviours = new System.Collections.Generic.List<Behaviour>();
+    private readonly System.Collections.Generic.List<EmberParticle> _embers = new System.Collections.Generic.List<EmberParticle>();
+    private RectTransform _sunGlowRect;
+
+    private struct EmberParticle
+    {
+        public RectTransform Rect;
+        public Image Img;
+        public float SpeedY;
+        public float SwayFreq;
+        public float SwayAmp;
+        public float BaseX;
+        public float Phase;
+    }
 
     private void Awake()
     {
@@ -88,6 +101,28 @@ public class StartMenuManager : MonoBehaviour
     {
         if (!_isMenuActive) return;
 
+        float t = Time.unscaledTime;
+
+        if (_sunGlowRect != null)
+        {
+            float pulse = 1f + Mathf.Sin(t * 1.1f) * 0.04f;
+            _sunGlowRect.localScale = new Vector3(pulse, pulse, 1f);
+        }
+
+        for (int i = 0; i < _embers.Count; i++)
+        {
+            var e = _embers[i];
+            if (e.Rect == null) continue;
+            Vector2 pos = e.Rect.anchoredPosition;
+            pos.y += e.SpeedY * Time.unscaledDeltaTime;
+            pos.x = e.BaseX + Mathf.Sin(t * e.SwayFreq + e.Phase) * e.SwayAmp;
+            if (pos.y > 580f)
+            {
+                pos.y = -580f;
+            }
+            e.Rect.anchoredPosition = pos;
+        }
+
         if (RenderSettings.skybox != null && RenderSettings.skybox.HasProperty("_Rotation"))
         {
             float rot = RenderSettings.skybox.GetFloat("_Rotation");
@@ -126,30 +161,7 @@ public class StartMenuManager : MonoBehaviour
 
         if (!overlayOnCurrentScene)
         {
-            // Fullscreen dark backdrop + optional gameplay screenshot background
-            var bg = CreatePanel("Backdrop", root, BgDark);
-            StretchFull(bg);
-
-            Texture2D bgTex = Resources.Load<Texture2D>("StartMenuBg");
-            if (bgTex != null)
-            {
-                var bgImgGo = new GameObject("BackgroundImage", typeof(RectTransform), typeof(RawImage), typeof(AspectRatioFitter));
-                bgImgGo.transform.SetParent(root, false);
-                var bgRect = bgImgGo.GetComponent<RectTransform>();
-                StretchFull(bgRect);
-
-                var rawImg = bgImgGo.GetComponent<RawImage>();
-                rawImg.texture = bgTex;
-                rawImg.raycastTarget = false;
-
-                var fitter = bgImgGo.GetComponent<AspectRatioFitter>();
-                fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
-                fitter.aspectRatio = (float)bgTex.width / Mathf.Max(1, bgTex.height);
-
-                var darkOverlay = CreatePanel("DarkOverlay", root, BgOverlayTint);
-                StretchFull(darkOverlay);
-                darkOverlay.GetComponent<Image>().raycastTarget = false;
-            }
+            BuildProceduralSunsetBackground(root);
         }
 
         // Decorative outer gold border
@@ -349,6 +361,128 @@ public class StartMenuManager : MonoBehaviour
         slider.maxValue = 1f;
         slider.value = value;
         return slider;
+    }
+
+    private void BuildProceduralSunsetBackground(RectTransform root)
+    {
+        // 1. Sky gradient (twilight indigo -> dusk purple -> burnt amber -> golden horizon)
+        var skyGo = new GameObject("SunsetSky", typeof(RectTransform), typeof(RawImage));
+        skyGo.transform.SetParent(root, false);
+        StretchFull(skyGo.GetComponent<RectTransform>());
+        var skyImg = skyGo.GetComponent<RawImage>();
+        skyImg.texture = CreateSunsetGradientTexture();
+        skyImg.raycastTarget = false;
+
+        // 2. Glowing Sun & Halo on the right-center horizon
+        var glowTex = CreateRadialGlowTexture();
+        var sunGlowGo = new GameObject("SunGlow", typeof(RectTransform), typeof(RawImage));
+        sunGlowGo.transform.SetParent(root, false);
+        _sunGlowRect = sunGlowGo.GetComponent<RectTransform>();
+        SetRect(_sunGlowRect, new Vector2(0.68f, 0.34f), new Vector2(0.68f, 0.34f), Vector2.zero, new Vector2(680f, 680f));
+        var sunGlowImg = sunGlowGo.GetComponent<RawImage>();
+        sunGlowImg.texture = glowTex;
+        sunGlowImg.color = new Color(1f, 0.72f, 0.28f, 0.85f);
+        sunGlowImg.raycastTarget = false;
+
+        var sunCoreGo = new GameObject("SunCore", typeof(RectTransform), typeof(RawImage));
+        sunCoreGo.transform.SetParent(root, false);
+        SetRect(sunCoreGo.GetComponent<RectTransform>(), new Vector2(0.68f, 0.34f), new Vector2(0.68f, 0.34f), Vector2.zero, new Vector2(210f, 210f));
+        var sunCoreImg = sunCoreGo.GetComponent<RawImage>();
+        sunCoreImg.texture = glowTex;
+        sunCoreImg.color = new Color(1f, 0.95f, 0.78f, 0.98f);
+        sunCoreImg.raycastTarget = false;
+
+        // 3. Layered dark mountain silhouettes
+        var farHill = CreatePanel("FarHorizon", root, new Color(0.11f, 0.08f, 0.14f, 0.85f));
+        farHill.anchorMin = new Vector2(0f, 0f);
+        farHill.anchorMax = new Vector2(1f, 0.28f);
+        farHill.offsetMin = Vector2.zero;
+        farHill.offsetMax = Vector2.zero;
+        farHill.GetComponent<Image>().raycastTarget = false;
+
+        var nearHill = CreatePanel("NearHorizon", root, new Color(0.05f, 0.04f, 0.07f, 0.96f));
+        nearHill.anchorMin = new Vector2(0f, 0f);
+        nearHill.anchorMax = new Vector2(1f, 0.16f);
+        nearHill.offsetMin = Vector2.zero;
+        nearHill.offsetMax = Vector2.zero;
+        nearHill.GetComponent<Image>().raycastTarget = false;
+
+        // 4. Drifting golden embers
+        for (int i = 0; i < 28; i++)
+        {
+            var emberGo = new GameObject($"Ember_{i}", typeof(RectTransform), typeof(Image));
+            emberGo.transform.SetParent(root, false);
+            var rect = emberGo.GetComponent<RectTransform>();
+            float size = Random.Range(3f, 8f);
+            float baseX = Random.Range(-920f, 920f);
+            float startY = Random.Range(-540f, 540f);
+            SetRect(rect, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(baseX, startY), new Vector2(size, size));
+
+            var img = emberGo.GetComponent<Image>();
+            img.color = new Color(1f, Random.Range(0.65f, 0.88f), 0.25f, Random.Range(0.35f, 0.85f));
+            img.raycastTarget = false;
+
+            _embers.Add(new EmberParticle
+            {
+                Rect = rect,
+                Img = img,
+                SpeedY = Random.Range(18f, 48f),
+                SwayFreq = Random.Range(0.6f, 1.8f),
+                SwayAmp = Random.Range(10f, 35f),
+                BaseX = baseX,
+                Phase = Random.Range(0f, Mathf.PI * 2f)
+            });
+        }
+    }
+
+    private static Texture2D CreateSunsetGradientTexture()
+    {
+        var tex = new Texture2D(1, 256, TextureFormat.RGBA32, false);
+        tex.wrapMode = TextureWrapMode.Clamp;
+
+        Color top = new Color(0.06f, 0.06f, 0.14f, 1f);
+        Color midHigh = new Color(0.22f, 0.12f, 0.26f, 1f);
+        Color midLow = new Color(0.58f, 0.24f, 0.18f, 1f);
+        Color horizon = new Color(0.92f, 0.56f, 0.22f, 1f);
+
+        for (int y = 0; y < 256; y++)
+        {
+            float t = y / 255f;
+            Color c;
+            if (t < 0.30f)
+                c = Color.Lerp(horizon, midLow, t / 0.30f);
+            else if (t < 0.62f)
+                c = Color.Lerp(midLow, midHigh, (t - 0.30f) / 0.32f);
+            else
+                c = Color.Lerp(midHigh, top, (t - 0.62f) / 0.38f);
+
+            tex.SetPixel(0, y, c);
+        }
+        tex.Apply();
+        return tex;
+    }
+
+    private static Texture2D CreateRadialGlowTexture()
+    {
+        const int size = 128;
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        tex.wrapMode = TextureWrapMode.Clamp;
+        float half = size * 0.5f;
+
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float dx = (x - half) / half;
+                float dy = (y - half) / half;
+                float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                float alpha = Mathf.Clamp01(1f - dist);
+                alpha = alpha * alpha;
+                tex.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
+            }
+        }
+        tex.Apply();
+        return tex;
     }
 
     private static void AddOutline(GameObject go, Color color, float distance)
