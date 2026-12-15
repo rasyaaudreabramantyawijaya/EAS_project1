@@ -115,12 +115,13 @@ public class StartMenuManager : MonoBehaviour
         StretchFull(outerFrame, 36f);
         AddOutline(outerFrame.gameObject, GoldTrim, 2f);
 
-        // Main Center Card
+        // Main Left-Aligned Card (keeps center character, horse, and sunset visible)
         _mainPanel = CreatePanel("MainMenuPanel", root, PanelObsidian);
-        _mainPanel.anchorMin = new Vector2(0.5f, 0.5f);
-        _mainPanel.anchorMax = new Vector2(0.5f, 0.5f);
+        _mainPanel.anchorMin = new Vector2(0f, 0.5f);
+        _mainPanel.anchorMax = new Vector2(0f, 0.5f);
         _mainPanel.pivot = new Vector2(0.5f, 0.5f);
-        _mainPanel.sizeDelta = new Vector2(640f, 540f);
+        _mainPanel.anchoredPosition = new Vector2(360f, 0f);
+        _mainPanel.sizeDelta = new Vector2(560f, 520f);
         AddOutline(_mainPanel.gameObject, GoldTrim, 2.5f);
 
         // Subtitle
