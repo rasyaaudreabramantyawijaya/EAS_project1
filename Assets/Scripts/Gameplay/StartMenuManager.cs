@@ -46,6 +46,9 @@ public class StartMenuManager : MonoBehaviour
     private readonly System.Collections.Generic.List<Behaviour> _pausedBehaviours = new System.Collections.Generic.List<Behaviour>();
     private readonly System.Collections.Generic.List<EmberParticle> _embers = new System.Collections.Generic.List<EmberParticle>();
     private RectTransform _sunGlowRect;
+    private AudioSource _bgmSource;
+    private AudioSource _sfxSource;
+    private AudioClip _clickClip;
 
     private struct EmberParticle
     {
@@ -72,6 +75,7 @@ public class StartMenuManager : MonoBehaviour
             _defaultFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
 
         EnsureEventSystem();
+        SetupAudio();
         BuildUI(savedVol);
     }
 
@@ -169,31 +173,31 @@ public class StartMenuManager : MonoBehaviour
         StretchFull(outerFrame, 36f);
         AddOutline(outerFrame.gameObject, GoldTrim, 2f);
 
-        // Main Left-Aligned Card (keeps center character, horse, and sunset visible)
+        // Main Left-Aligned Card (fits inside the widescreen screenshot banner)
         _mainPanel = CreatePanel("MainMenuPanel", root, PanelObsidian);
         _mainPanel.anchorMin = new Vector2(0f, 0.5f);
         _mainPanel.anchorMax = new Vector2(0f, 0.5f);
         _mainPanel.pivot = new Vector2(0.5f, 0.5f);
-        _mainPanel.anchoredPosition = new Vector2(360f, 0f);
-        _mainPanel.sizeDelta = new Vector2(560f, 520f);
+        _mainPanel.anchoredPosition = new Vector2(330f, 0f);
+        _mainPanel.sizeDelta = new Vector2(520f, 440f);
         AddOutline(_mainPanel.gameObject, GoldTrim, 2.5f);
 
         // Subtitle
-        var subTxt = CreateText("Subtitle", _mainPanel, gameSubtitle, 18, GoldTrim, TextAnchor.MiddleCenter, FontStyle.Bold);
-        SetRect(subTxt.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -55f), new Vector2(560f, 32f));
+        var subTxt = CreateText("Subtitle", _mainPanel, gameSubtitle, 16, GoldTrim, TextAnchor.MiddleCenter, FontStyle.Bold);
+        SetRect(subTxt.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -42f), new Vector2(480f, 28f));
 
         // Game Title
-        var titleTxt = CreateText("Title", _mainPanel, gameTitle, 40, GoldSoft, TextAnchor.MiddleCenter, FontStyle.Bold);
-        SetRect(titleTxt.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -115f), new Vector2(580f, 70f));
+        var titleTxt = CreateText("Title", _mainPanel, gameTitle, 34, GoldSoft, TextAnchor.MiddleCenter, FontStyle.Bold);
+        SetRect(titleTxt.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -92f), new Vector2(490f, 58f));
 
         // Divider line
         var divider = CreatePanel("Divider", _mainPanel, GoldTrim);
-        SetRect(divider, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -168f), new Vector2(420f, 2f));
+        SetRect(divider, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -138f), new Vector2(380f, 2f));
 
         // Buttons
-        CreateMenuButton("BtnPlay", _mainPanel, "MULAI GAME", new Vector2(0f, -240f), OnPlayClicked);
-        CreateMenuButton("BtnSettings", _mainPanel, "PENGATURAN", new Vector2(0f, -330f), OnSettingsClicked);
-        CreateMenuButton("BtnQuit", _mainPanel, "KELUAR", new Vector2(0f, -420f), OnQuitClicked);
+        CreateMenuButton("BtnPlay", _mainPanel, "MULAI GAME", new Vector2(0f, -200f), OnPlayClicked);
+        CreateMenuButton("BtnSettings", _mainPanel, "PENGATURAN", new Vector2(0f, -278f), OnSettingsClicked);
+        CreateMenuButton("BtnQuit", _mainPanel, "KELUAR", new Vector2(0f, -356f), OnQuitClicked);
 
         // Footer hint
         var footer = CreateText("Footer", root, "Tekan MULAI GAME untuk masuk ke dunia petualangan", 16, TextMuted, TextAnchor.MiddleCenter, FontStyle.Italic);
@@ -229,6 +233,7 @@ public class StartMenuManager : MonoBehaviour
 
     private void OnPlayClicked()
     {
+        PlayClickSound();
         if (overlayOnCurrentScene)
         {
             _isMenuActive = false;
@@ -251,12 +256,14 @@ public class StartMenuManager : MonoBehaviour
 
     private void OnSettingsClicked()
     {
+        PlayClickSound();
         _mainPanel.gameObject.SetActive(false);
         _settingsPanel.gameObject.SetActive(true);
     }
 
     private void OnBackFromSettings()
     {
+        PlayClickSound();
         _settingsPanel.gameObject.SetActive(false);
         _mainPanel.gameObject.SetActive(true);
     }
@@ -515,6 +522,73 @@ public class StartMenuManager : MonoBehaviour
         }
         tex.Apply();
         return tex;
+    }
+
+    private void SetupAudio()
+    {
+        _bgmSource = gameObject.AddComponent<AudioSource>();
+        _bgmSource.clip = CreateAmbientPadClip();
+        _bgmSource.loop = true;
+        _bgmSource.volume = 0.28f;
+        _bgmSource.Play();
+
+        _sfxSource = gameObject.AddComponent<AudioSource>();
+        _sfxSource.playOnAwake = false;
+        _sfxSource.volume = 0.65f;
+        _clickClip = CreateClickClip();
+    }
+
+    private void PlayClickSound()
+    {
+        if (_sfxSource != null && _clickClip != null)
+            _sfxSource.PlayOneShot(_clickClip);
+    }
+
+    private static AudioClip CreateAmbientPadClip()
+    {
+        const int sampleRate = 22050;
+        const float duration = 6.0f;
+        int samples = Mathf.RoundToInt(sampleRate * duration);
+        float[] data = new float[samples];
+
+        // Warm D-minor / suspended dark fantasy pad (D3, A3, F4, C4)
+        float[] freqs = { 146.83f, 220.00f, 261.63f, 349.23f };
+        for (int i = 0; i < samples; i++)
+        {
+            float t = (float)i / sampleRate;
+            float env = Mathf.Sin(Mathf.PI * (t / duration));
+            float sum = 0f;
+            for (int f = 0; f < freqs.Length; f++)
+            {
+                float detune = 1f + Mathf.Sin(t * (0.4f + f * 0.15f)) * 0.003f;
+                sum += Mathf.Sin(2f * Mathf.PI * freqs[f] * detune * t);
+            }
+            data[i] = (sum / freqs.Length) * 0.35f * (0.45f + 0.55f * env);
+        }
+
+        var clip = AudioClip.Create("StartMenuAmbientPad", samples, 1, sampleRate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    private static AudioClip CreateClickClip()
+    {
+        const int sampleRate = 22050;
+        const float duration = 0.08f;
+        int samples = Mathf.RoundToInt(sampleRate * duration);
+        float[] data = new float[samples];
+
+        for (int i = 0; i < samples; i++)
+        {
+            float t = (float)i / sampleRate;
+            float env = Mathf.Exp(-t * 48f);
+            float tone = Mathf.Sin(2f * Mathf.PI * 660f * t) * 0.6f + Mathf.Sin(2f * Mathf.PI * 990f * t) * 0.4f;
+            data[i] = tone * env * 0.5f;
+        }
+
+        var clip = AudioClip.Create("StartMenuClick", samples, 1, sampleRate, false);
+        clip.SetData(data, 0);
+        return clip;
     }
 
     private static void AddOutline(GameObject go, Color color, float distance)
