@@ -526,6 +526,9 @@ public class StartMenuManager : MonoBehaviour
 
     private void SetupAudio()
     {
+        if (FindFirstObjectByType<AudioListener>() == null)
+            gameObject.AddComponent<AudioListener>();
+
         _bgmSource = gameObject.AddComponent<AudioSource>();
         _bgmSource.clip = CreateAmbientPadClip();
         _bgmSource.loop = true;
