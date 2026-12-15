@@ -4,31 +4,73 @@ using UnityEngine.InputSystem;
 #endif
 
 /// <summary>
-/// Kamera orbit Third-Person bergaya Action RPG dengan anti-tembus dinding (SphereCast),
-/// auto-reacquire cursor lock saat klik di Game View, dukungan drag mouse kanan/tengah,
-/// serta tombol panah sebagai cadangan untuk trackpad laptop.
+/// Kamera orbit Third-Person bergaya Action RPG / RDR2 dengan anti-tembus dinding (SphereCast),
+/// transisi jarak & FOV dinamis saat naik kuda/gallop, smooth damping, dan micro camera shake.
 /// </summary>
 public class ThirdPersonCamera : MonoBehaviour
 {
+    public static ThirdPersonCamera Instance { get; private set; }
+
     public Transform target;
     public Vector3 targetOffset = new Vector3(0f, 1.55f, 0f);
+    public Vector3 mountedTargetOffset = new Vector3(0f, 2.08f, 0f);
     public float distance = 4.6f;
+    public float mountedDistance = 6.0f;
     public float minDistance = 1.6f;
-    public float maxDistance = 7.5f;
+    public float maxDistance = 8.5f;
     public float sensitivity = 0.20f;
     public float keyOrbitSpeed = 110f;
     public float minPitch = -25f;
     public float maxPitch = 65f;
 
+    [Header("RDR2 Feel: FOV & Shake")]
+    public float baseFov = 60f;
+    public float gallopFov = 67f;
+    public float pivotSmoothSpeed = 16f;
+
+    private Camera _cam;
     private float _yaw;
     private float _pitch = 15f;
+    private float _currentDistance = 4.6f;
+    private Vector3 _currentOffset = new Vector3(0f, 1.55f, 0f);
+    private Vector3 _smoothedPivot;
+    private bool _hasPivot;
+    private float _shakeTrauma;
+    private float _shakeSeed;
     private bool _freeCursorMode;
     private Vector2 _lastMousePos;
     private bool _hasLastMousePos;
     private int _skipDeltaFrames;
 
     public float Yaw => _yaw;
-    public bool IsFreeCursorMode => _freeCursorMode;
+    public bool IsFreeCursorMode => _freeCursorMode || GameUIManager.IsPaused;
+
+    public void SetOrbitAngles(float yaw, float pitch)
+    {
+        _yaw = yaw;
+        _pitch = Mathf.Clamp(pitch, minPitch, maxPitch);
+    }
+
+    public void AddShake(float trauma)
+    {
+        _shakeTrauma = Mathf.Clamp01(_shakeTrauma + trauma);
+    }
+
+    public void SnapPivotToTarget()
+    {
+        if (target == null) return;
+        bool mounted = ThirdPersonPlayerController.Instance != null && ThirdPersonPlayerController.Instance.IsMounted;
+        _currentOffset = mounted ? mountedTargetOffset : targetOffset;
+        _smoothedPivot = target.position + _currentOffset;
+        _hasPivot = true;
+    }
+
+    private void Awake()
+    {
+        Instance = this;
+        _cam = GetComponent<Camera>();
+        _shakeSeed = Random.Range(0f, 100f);
+    }
 
     private void Start()
     {
@@ -41,6 +83,9 @@ public class ThirdPersonCamera : MonoBehaviour
         {
             _yaw = target.eulerAngles.y;
         }
+        _currentDistance = distance;
+        _currentOffset = targetOffset;
+        SnapPivotToTarget();
         SetCursorLock(true);
         _skipDeltaFrames = 2;
     }
@@ -49,7 +94,7 @@ public class ThirdPersonCamera : MonoBehaviour
     {
         _hasLastMousePos = false;
         _skipDeltaFrames = 2;
-        if (hasFocus && !_freeCursorMode)
+        if (hasFocus && !_freeCursorMode && !GameUIManager.IsPaused)
         {
             SetCursorLock(true);
         }
@@ -57,8 +102,14 @@ public class ThirdPersonCamera : MonoBehaviour
 
     private void Update()
     {
+        if (GameUIManager.IsPaused)
+        {
+            SetCursorLock(false);
+            _skipDeltaFrames = 2;
+            return;
+        }
+
         bool toggleFree = false;
-        bool escPressed = false;
         bool holdAlt = false;
         bool mouseClick = false;
         bool mouseDragHeld = false;
@@ -74,7 +125,6 @@ public class ThirdPersonCamera : MonoBehaviour
         {
             if (!kb.enabled) InputSystem.EnableDevice(kb);
             if (kb.tabKey.wasPressedThisFrame) toggleFree = true;
-            if (kb.escapeKey.wasPressedThisFrame) escPressed = true;
             holdAlt |= kb.leftAltKey.isPressed || kb.rightAltKey.isPressed;
 
             if (kb.leftArrowKey.isPressed) keyOrbit.x -= 1f;
@@ -107,7 +157,6 @@ public class ThirdPersonCamera : MonoBehaviour
 #endif
 #if ENABLE_LEGACY_INPUT_MANAGER
         if (Input.GetKeyDown(KeyCode.Tab)) toggleFree = true;
-        if (Input.GetKeyDown(KeyCode.Escape)) escPressed = true;
         holdAlt |= Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
 
         if (keyOrbit.sqrMagnitude < 0.001f)
@@ -139,7 +188,6 @@ public class ThirdPersonCamera : MonoBehaviour
                               (mousePos.x >= 0f && mousePos.x <= Screen.width &&
                                mousePos.y >= 0f && mousePos.y <= Screen.height);
 
-        // Fallback delta dari selisih posisi kursor bila delta driver bernilai nol saat unlocked
         if (rawDelta.sqrMagnitude < 0.0001f && hasMousePos && Cursor.lockState != CursorLockMode.Locked)
         {
             if (_hasLastMousePos)
@@ -159,18 +207,12 @@ public class ThirdPersonCamera : MonoBehaviour
             SetCursorLock(!_freeCursorMode);
             _skipDeltaFrames = 2;
         }
-        else if (escPressed)
-        {
-            _freeCursorMode = true;
-            SetCursorLock(false);
-        }
         else if (holdAlt)
         {
             SetCursorLock(false);
         }
         else
         {
-            // Klik di dalam Game View selalu mengembalikan kontrol kamera (keluar dari FreeCursorMode)
             if (mouseClick && insideGameView)
             {
                 if (_freeCursorMode || Cursor.lockState != CursorLockMode.Locked)
@@ -196,8 +238,6 @@ public class ThirdPersonCamera : MonoBehaviour
             rawDelta = Vector2.zero;
         }
 
-        // Di Editor, izinkan orbit selama kursor berada di Game View & tidak dalam FreeCursorMode/Alt,
-        // meskipun Unity Editor sementara gagal mengunci Cursor.lockState.
         bool canOrbitWithMouse =
             (!_freeCursorMode && !holdAlt && (Cursor.lockState == CursorLockMode.Locked || insideGameView)) ||
             mouseDragHeld;
@@ -225,25 +265,66 @@ public class ThirdPersonCamera : MonoBehaviour
     {
         if (target == null) return;
 
-        Vector3 pivot = target.position + targetOffset;
+        ThirdPersonPlayerController pc = ThirdPersonPlayerController.Instance;
+        bool mounted = pc != null && pc.IsMounted;
+        bool galloping = mounted && pc.IsSprinting && pc.CurrentPlanarSpeed > 9f;
+        float desiredDist = mounted ? Mathf.Max(distance + 1.3f, mountedDistance) : distance;
+        Vector3 desiredTargetOffset = mounted ? mountedTargetOffset : targetOffset;
+
+        float dt = Time.unscaledDeltaTime > 0f ? Mathf.Min(0.05f, Time.unscaledDeltaTime) : 0.016f;
+        _currentDistance = Mathf.Lerp(_currentDistance, desiredDist, 7f * dt);
+        _currentOffset = Vector3.Lerp(_currentOffset, desiredTargetOffset, 7f * dt);
+
+        Vector3 rawPivot = target.position + _currentOffset;
+        if (!_hasPivot || (rawPivot - _smoothedPivot).sqrMagnitude > 25f)
+        {
+            _smoothedPivot = rawPivot;
+            _hasPivot = true;
+        }
+        else
+        {
+            float followT = 1f - Mathf.Exp(-pivotSmoothSpeed * dt);
+            _smoothedPivot = Vector3.Lerp(_smoothedPivot, rawPivot, followT);
+        }
+
+        if (_cam != null)
+        {
+            float targetFov = galloping ? gallopFov : baseFov;
+            _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, targetFov, 6f * dt);
+        }
+
+        // Micro camera shake decay
+        Vector3 shakeOffset = Vector3.zero;
+        if (_shakeTrauma > 0.001f)
+        {
+            float shake = _shakeTrauma * _shakeTrauma * 0.22f;
+            float t = Time.unscaledTime * 28f + _shakeSeed;
+            shakeOffset = new Vector3((Mathf.PerlinNoise(t, 0f) - 0.5f) * 2f, (Mathf.PerlinNoise(0f, t) - 0.5f) * 2f, 0f) * shake;
+            _shakeTrauma = Mathf.Max(0f, _shakeTrauma - 2.6f * dt);
+        }
+
         Quaternion rot = Quaternion.Euler(_pitch, _yaw, 0f);
-        // Posisikan kamera lurus di belakang pemain agar tombol W selalu bergerak searah sumbu pandang layar
-        Vector3 desiredOffset = rot * new Vector3(0f, 0f, -distance);
+        Vector3 desiredOffset = rot * new Vector3(0f, 0f, -_currentDistance);
 
         float actualDist = desiredOffset.magnitude;
         Vector3 dir = desiredOffset.normalized;
 
         int mask = ~LayerMask.GetMask("Ignore Raycast");
-        if (Physics.SphereCast(pivot, 0.25f, dir, out RaycastHit hit, actualDist, mask, QueryTriggerInteraction.Ignore))
+        if (Physics.SphereCast(_smoothedPivot, 0.25f, dir, out RaycastHit hit, actualDist, mask, QueryTriggerInteraction.Ignore))
         {
-            if (!hit.transform.IsChildOf(target) && hit.transform != target)
+            Transform ht = hit.transform;
+            HorseMountController horse = pc != null ? pc.ActiveHorse : null;
+            bool isPlayerOrHorse = ht == target || ht.IsChildOf(target) ||
+                                   (horse != null && (ht == horse.transform || ht.IsChildOf(horse.transform)));
+            if (!isPlayerOrHorse)
             {
                 actualDist = Mathf.Max(0.75f, hit.distance - 0.15f);
             }
         }
 
-        transform.position = pivot + dir * actualDist;
-        transform.LookAt(pivot);
+        Vector3 lookPivot = _smoothedPivot + shakeOffset;
+        transform.position = lookPivot + dir * actualDist;
+        transform.LookAt(lookPivot);
     }
 
     public void SetCursorLock(bool locked)

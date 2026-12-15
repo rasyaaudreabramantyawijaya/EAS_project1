@@ -72,12 +72,13 @@ public class PCGWorldEcosystemManager : MonoBehaviour
     private void Awake()
     {
         Instance = this;
+        // NavMesh dibangun di Awake agar NPC/Kuda/Monster yang bind di Start() sudah punya NavMesh.
+        DiscoverAnchors();
+        EnsureRuntimeNavMesh();
     }
 
     private void Start()
     {
-        DiscoverAnchors();
-        EnsureRuntimeNavMesh();
         CollectForestTreeCandidates();
         GenerateEcosystem(clearExisting: true);
         _respawnTimer = DDAManager.Instance != null ? DDAManager.Instance.RespawnInterval : 26f;
@@ -103,7 +104,7 @@ public class PCGWorldEcosystemManager : MonoBehaviour
         if (record != null) _homeCenter = record.villageCenter;
 
         _territoryCenters.Clear();
-        TerritoryCaptureZone[] zones = FindObjectsByType<TerritoryCaptureZone>();
+        TerritoryCaptureZone[] zones = FindObjectsByType<TerritoryCaptureZone>(FindObjectsSortMode.None);
         foreach (TerritoryCaptureZone z in zones)
         {
             _territoryCenters.Add(z.transform.position);
@@ -423,28 +424,108 @@ public class PCGWorldEcosystemManager : MonoBehaviour
         DDAManager dda = DDAManager.Instance;
         float bruteRatio = dda != null ? dda.BruteRatio : 0.25f;
         float rangedRatio = dda != null ? dda.RangedRatio : 0.25f;
+        float bossRatio = dda != null ? dda.BossEliteRatio : 0.14f;
 
         GameObject chosenPrefab = impScoutPrefab;
+        bool spawnWarlord = false;
+        bool spawnArchmage = false;
+
         if (forceElite && puglinElitePrefab != null)
         {
             chosenPrefab = puglinElitePrefab;
+            spawnWarlord = true;
         }
         else
         {
             float roll = Random.value;
-            if (roll < bruteRatio && puglinBrutePrefab != null) chosenPrefab = puglinBrutePrefab;
-            else if (roll < bruteRatio + rangedRatio && impCasterPrefab != null) chosenPrefab = impCasterPrefab;
+            if (roll < bossRatio * 0.55f && puglinElitePrefab != null)
+            {
+                chosenPrefab = puglinElitePrefab;
+                spawnWarlord = true;
+            }
+            else if (roll < bossRatio && impCasterPrefab != null)
+            {
+                chosenPrefab = impCasterPrefab;
+                spawnArchmage = true;
+            }
+            else if (roll < bossRatio + bruteRatio && puglinBrutePrefab != null)
+            {
+                chosenPrefab = puglinBrutePrefab;
+            }
+            else if (roll < bossRatio + bruteRatio + rangedRatio && impCasterPrefab != null)
+            {
+                chosenPrefab = impCasterPrefab;
+            }
         }
 
         if (chosenPrefab == null) return null;
 
         GameObject inst = Instantiate(chosenPrefab, position, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f), transform);
         EnemyAIController ai = inst.GetComponent<EnemyAIController>();
-        if (ai != null && monsterAnimatorController != null)
+        if (ai != null)
         {
-            ai.EnsureAnimatorController(monsterAnimatorController);
+            if (spawnWarlord)
+            {
+                ConfigureBossVariant(inst, ai, EnemyAIController.EnemyArchetype.DreadWarlord);
+            }
+            else if (spawnArchmage)
+            {
+                ConfigureBossVariant(inst, ai, EnemyAIController.EnemyArchetype.AbyssalArchmage);
+            }
+
+            if (monsterAnimatorController != null)
+            {
+                ai.EnsureAnimatorController(monsterAnimatorController);
+            }
         }
         return ai;
+    }
+
+    public static void ConfigureBossVariant(GameObject go, EnemyAIController ai, EnemyAIController.EnemyArchetype bossType)
+    {
+        if (go == null || ai == null) return;
+        ai.archetype = bossType;
+        if (bossType == EnemyAIController.EnemyArchetype.DreadWarlord)
+        {
+            go.name = "Boss_Dread_Warlord";
+            go.transform.localScale = Vector3.one * 1.32f;
+            ai.maxHp = 240f;
+            ai.attackDamage = 26f;
+            ai.attackRange = 2.85f;
+            ai.moveSpeed = 4.25f;
+            TintBossRenderers(go, new Color(0.46f, 0.36f, 0.34f, 1f), new Color(0.32f, 0.06f, 0.02f, 1f));
+        }
+        else if (bossType == EnemyAIController.EnemyArchetype.AbyssalArchmage)
+        {
+            go.name = "Boss_Abyssal_Archmage";
+            go.transform.localScale = Vector3.one * 1.22f;
+            ai.maxHp = 165f;
+            ai.attackDamage = 19f;
+            ai.attackRange = 14.5f;
+            ai.moveSpeed = 3.9f;
+            TintBossRenderers(go, new Color(0.42f, 0.34f, 0.56f, 1f), new Color(0.18f, 0.05f, 0.32f, 1f));
+        }
+    }
+
+    private static void TintBossRenderers(GameObject go, Color albedoTint, Color emissionTint)
+    {
+        Renderer[] rends = go.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < rends.Length; i++)
+        {
+            if (rends[i] == null || rends[i] is ParticleSystemRenderer || rends[i] is TrailRenderer) continue;
+            Material[] mats = rends[i].materials;
+            for (int m = 0; m < mats.Length; m++)
+            {
+                if (mats[m] == null) continue;
+                if (mats[m].HasProperty("_BaseColor")) mats[m].SetColor("_BaseColor", albedoTint);
+                if (mats[m].HasProperty("_Color")) mats[m].SetColor("_Color", albedoTint);
+                if (mats[m].HasProperty("_EmissionColor"))
+                {
+                    mats[m].EnableKeyword("_EMISSION");
+                    mats[m].SetColor("_EmissionColor", emissionTint);
+                }
+            }
+        }
     }
 
     private void SpawnResourceNodes(GameObject prefab, PickupItem.PickupType type, float amount, int count)

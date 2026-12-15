@@ -627,7 +627,7 @@ public class MedievalVillageWorldTool : EditorWindow
     private void RearrangeLooseSceneObjects(VillageBuildRecord record, List<DistrictConfig> districts, GameObject bridge)
     {
         string[] targetNames = { "PT_Pine_Tree_03_green", "PT_Caesars_Mushroom_01", "Fence" };
-        GameObject[] allObjects = FindObjectsByType<GameObject>();
+        GameObject[] allObjects = FindObjectsByType<GameObject>(FindObjectsSortMode.None);
 
         foreach (GameObject go in allObjects)
         {

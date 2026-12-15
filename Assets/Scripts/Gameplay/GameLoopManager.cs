@@ -19,6 +19,16 @@ public class GameLoopManager : MonoBehaviour
     private bool _victoryAchieved;
     private float _matchStartTime;
 
+    public IReadOnlyList<TerritoryCaptureZone> Territories => _territories;
+    public bool IsVictoryAchieved => _victoryAchieved;
+    public float MatchElapsedSeconds => Time.time - _matchStartTime;
+
+    public void RestartMatch()
+    {
+        Time.timeScale = 1f;
+        SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+    }
+
     private void Awake()
     {
         Instance = this;
@@ -33,22 +43,24 @@ public class GameLoopManager : MonoBehaviour
     /// </summary>
     public static void ApplyVisualQualityAndLighting()
     {
-        // 1. Fog atmosfer khas Polytope: foreground hingga 35m bersih tajam, lalu memudar lembut ke kabut langit
+        // 1. Fog atmosfer eksponensial alami (depth haze halus seperti dunia nyata)
         RenderSettings.fog = true;
-        RenderSettings.fogMode = FogMode.Linear;
-        RenderSettings.fogColor = new Color(0.74f, 0.90f, 0.95f, 1f);
-        RenderSettings.fogStartDistance = 35f;
-        RenderSettings.fogEndDistance = 285f;
+        RenderSettings.fogMode = FogMode.ExponentialSquared;
+        RenderSettings.fogColor = new Color(0.75f, 0.83f, 0.90f, 1f);
+        RenderSettings.fogDensity = 0.0032f;
+        RenderSettings.fogStartDistance = 42f;
+        RenderSettings.fogEndDistance = 290f;
 
-        // 2. Ambient Skybox agar kontras bayangan terlihat alami & bervolume (tidak datar/kaku)
+        // 2. Ambient Skybox IBL dari HDRI realistis + refleksi global
         RenderSettings.ambientMode = AmbientMode.Skybox;
-        RenderSettings.ambientIntensity = 1.05f;
+        RenderSettings.ambientIntensity = 0.96f;
+        RenderSettings.reflectionIntensity = 1.05f;
 
-        // 3. Directional Light sesuai orientasi asli Environment_Free (50, -30, 0) dengan shadow kontras alami
+        // 3. Directional Light matahari sudut alami (36 deg) agar bayangan panjang & bervolume
         Light sun = RenderSettings.sun;
         if (sun == null)
         {
-            Light[] lights = FindObjectsByType<Light>();
+            Light[] lights = FindObjectsByType<Light>(FindObjectsSortMode.None);
             for (int i = 0; i < lights.Length; i++)
             {
                 if (lights[i] != null && lights[i].type == LightType.Directional)
@@ -61,13 +73,13 @@ public class GameLoopManager : MonoBehaviour
         if (sun != null)
         {
             RenderSettings.sun = sun;
-            sun.color = new Color(1.0f, 0.955f, 0.84f, 1f);
-            sun.intensity = 1.38f;
+            sun.color = new Color(1.0f, 0.94f, 0.83f, 1f);
+            sun.intensity = 1.42f;
             sun.shadows = LightShadows.Soft;
-            sun.shadowStrength = 0.86f;
-            sun.shadowBias = 0.03f;
-            sun.shadowNormalBias = 0.32f;
-            sun.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+            sun.shadowStrength = 0.92f;
+            sun.shadowBias = 0.025f;
+            sun.shadowNormalBias = 0.28f;
+            sun.transform.rotation = Quaternion.Euler(36f, -38f, 0f);
         }
 
         // 4. URP Pipeline & Quality: tetap tajam (4x MSAA, renderScale 1.0, shadow distance 145m)
@@ -113,10 +125,11 @@ public class GameLoopManager : MonoBehaviour
             t.basemapDistance = 1000f;
         }
 
-        // 7. Post-Processing saat Play (ACES Tonemapping + Bloom + ColorAdjustments + Vignette ala Polytope promo)
+        // 7. Post-Processing Filmic Realistis saat Play (ACES + SplitToning + Shadows/Highlights + Bloom + Grain + Dust Motes)
         if (Application.isPlaying)
         {
             ApplyRuntimePolytopeVolume();
+            EnsureAtmosphericDustMotes();
         }
     }
 
@@ -144,21 +157,91 @@ public class GameLoopManager : MonoBehaviour
 
         if (!profile.TryGet(out Bloom bloom)) bloom = profile.Add<Bloom>(true);
         bloom.active = true;
-        bloom.threshold.Override(0.88f);
-        bloom.intensity.Override(0.45f);
-        bloom.scatter.Override(0.68f);
+        bloom.threshold.Override(1.18f);
+        bloom.intensity.Override(0.22f);
+        bloom.scatter.Override(0.66f);
         bloom.highQualityFiltering.Override(true);
 
         if (!profile.TryGet(out ColorAdjustments colorAdj)) colorAdj = profile.Add<ColorAdjustments>(true);
         colorAdj.active = true;
-        colorAdj.postExposure.Override(0.10f);
-        colorAdj.contrast.Override(14f);
-        colorAdj.saturation.Override(18f);
+        colorAdj.postExposure.Override(0.06f);
+        colorAdj.contrast.Override(12f);
+        colorAdj.saturation.Override(-9f);
+        colorAdj.colorFilter.Override(new Color(1.0f, 0.98f, 0.95f, 1f));
+
+        if (!profile.TryGet(out WhiteBalance wb)) wb = profile.Add<WhiteBalance>(true);
+        wb.active = true;
+        wb.temperature.Override(5f);
+        wb.tint.Override(-2f);
+
+        // Split Toning: cahaya matahari hangat keemasan & bayangan sejuk kebiruan seperti langit nyata
+        if (!profile.TryGet(out SplitToning split)) split = profile.Add<SplitToning>(true);
+        split.active = true;
+        split.shadows.Override(new Color(0.76f, 0.84f, 0.95f, 1f));
+        split.highlights.Override(new Color(1.00f, 0.94f, 0.82f, 1f));
+        split.balance.Override(8f);
+
+        if (!profile.TryGet(out ShadowsMidtonesHighlights smh)) smh = profile.Add<ShadowsMidtonesHighlights>(true);
+        smh.active = true;
+        smh.shadows.Override(new Vector4(0.94f, 0.95f, 0.98f, 0f));
+        smh.midtones.Override(new Vector4(1.0f, 1.0f, 1.0f, 0f));
+        smh.highlights.Override(new Vector4(1.03f, 1.01f, 0.98f, 0f));
 
         if (!profile.TryGet(out Vignette vig)) vig = profile.Add<Vignette>(true);
         vig.active = true;
-        vig.intensity.Override(0.24f);
-        vig.smoothness.Override(0.36f);
+        vig.intensity.Override(0.21f);
+        vig.smoothness.Override(0.45f);
+
+        if (!profile.TryGet(out FilmGrain grain)) grain = profile.Add<FilmGrain>(true);
+        grain.active = true;
+        grain.type.Override(FilmGrainLookup.Thin1);
+        grain.intensity.Override(0.07f);
+        grain.response.Override(0.85f);
+    }
+
+    private static void EnsureAtmosphericDustMotes()
+    {
+        if (Camera.main == null) return;
+        Transform existing = Camera.main.transform.Find("EAS_SunlitDustMotes");
+        if (existing != null) return;
+
+        GameObject go = new GameObject("EAS_SunlitDustMotes");
+        go.transform.SetParent(Camera.main.transform, false);
+        go.transform.localPosition = new Vector3(0f, 1.2f, 8.5f);
+
+        ParticleSystem ps = go.AddComponent<ParticleSystem>();
+        ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+        var main = ps.main;
+        main.loop = true;
+        main.playOnAwake = false;
+        main.duration = 6f;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(4.5f, 7.5f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(0.08f, 0.25f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.03f, 0.07f);
+        main.startColor = new Color(1.0f, 0.94f, 0.78f, 0.26f);
+        main.maxParticles = 45;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+
+        var em = ps.emission;
+        em.rateOverTime = 7f;
+
+        var shape = ps.shape;
+        shape.shapeType = ParticleSystemShapeType.Box;
+        shape.scale = new Vector3(18f, 7f, 16f);
+
+        var col = ps.colorOverLifetime;
+        col.enabled = true;
+        Gradient g = new Gradient();
+        g.SetKeys(
+            new[] { new GradientColorKey(new Color(1f, 0.95f, 0.82f), 0f), new GradientColorKey(new Color(1f, 0.92f, 0.75f), 1f) },
+            new[] { new GradientAlphaKey(0f, 0f), new GradientAlphaKey(0.32f, 0.35f), new GradientAlphaKey(0f, 1f) });
+        col.color = g;
+
+        ParticleSystemRenderer pr = go.GetComponent<ParticleSystemRenderer>();
+        pr.sharedMaterial = CombatFXHelper.GetSoftParticleMaterial(Color.white, additive: true);
+        pr.shadowCastingMode = ShadowCastingMode.Off;
+        pr.receiveShadows = false;
+        ps.Play();
     }
 
     public void RegisterTerritory(TerritoryCaptureZone zone)
@@ -207,6 +290,14 @@ public class GameLoopManager : MonoBehaviour
         cycleTimePressed |= Input.GetKeyDown(KeyCode.T);
 #endif
 
+        if (restart)
+        {
+            RestartMatch();
+            return;
+        }
+
+        if (GameUIManager.IsPaused) return;
+
         if (cycleTimePressed && DayNightCycleManager.Instance != null)
         {
             DayNightCycleManager.Instance.CycleToNextPhase();
@@ -239,15 +330,12 @@ public class GameLoopManager : MonoBehaviour
                 CombatFXHelper.SpawnFloatingText(ThirdPersonPlayerController.Instance.transform.position, "PCG REGENERATED!", Color.yellow, 1.2f);
             }
         }
-
-        if (restart)
-        {
-            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
-        }
     }
 
     private void OnGUI()
     {
+        if (GameUIManager.Instance != null) return;
+
         DrawPlayerAndConquestHud();
         DrawCompanionsHud();
         DrawInteractPrompt();

@@ -42,10 +42,11 @@ public class DDAManager : MonoBehaviour
     public event Action<float> OnDifficultyChanged;
 
     // --- Parameter PCG yang dikendalikan DDA (> 1 parameter berubah!) ---
-    public int ForestPackCount => Mathf.RoundToInt(Mathf.Lerp(4f, 12f, difficultyIndex));
-    public int MaxMonstersPerPack => Mathf.RoundToInt(Mathf.Lerp(2f, 4f, difficultyIndex));
-    public float BruteRatio => Mathf.Lerp(0.10f, 0.48f, difficultyIndex);
-    public float RangedRatio => Mathf.Lerp(0.15f, 0.38f, difficultyIndex);
+    public int ForestPackCount => Mathf.RoundToInt(Mathf.Lerp(7f, 15f, difficultyIndex));
+    public int MaxMonstersPerPack => Mathf.RoundToInt(Mathf.Lerp(3f, 5f, difficultyIndex));
+    public float BruteRatio => Mathf.Lerp(0.14f, 0.42f, difficultyIndex);
+    public float RangedRatio => Mathf.Lerp(0.16f, 0.34f, difficultyIndex);
+    public float BossEliteRatio => Mathf.Lerp(0.08f, 0.24f, difficultyIndex);
     public int HealMushroomCount => Mathf.RoundToInt(Mathf.Lerp(18f, 5f, difficultyIndex));
     public int EnergyOreCount => Mathf.RoundToInt(Mathf.Lerp(14f, 6f, difficultyIndex));
     public float RespawnInterval => Mathf.Lerp(38f, 16f, difficultyIndex);

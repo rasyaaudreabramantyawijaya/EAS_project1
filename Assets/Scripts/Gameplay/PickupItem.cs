@@ -16,17 +16,20 @@ public class PickupItem : MonoBehaviour
     public float pickupRadius = 2.0f;
 
     private float _bobSeed;
+    private float _baseY;
 
     private void Start()
     {
         _bobSeed = Random.Range(0f, 6.28f);
+        _baseY = transform.position.y;
     }
 
     private void Update()
     {
         transform.Rotate(Vector3.up, 45f * Time.deltaTime, Space.World);
-        float bob = Mathf.Sin(Time.time * 2.5f + _bobSeed) * 0.002f;
-        transform.position += new Vector3(0f, bob, 0f);
+        Vector3 bp = transform.position;
+        bp.y = _baseY + Mathf.Sin(Time.time * 2.5f + _bobSeed) * 0.14f;
+        transform.position = bp;
 
         ThirdPersonPlayerController player = ThirdPersonPlayerController.Instance;
         if (player == null || player.IsDead) return;
@@ -41,11 +44,13 @@ public class PickupItem : MonoBehaviour
                 {
                     player.Heal(amount);
                     CombatFXHelper.SpawnFloatingText(transform.position, $"+{amount:F0} HP", Color.green, 0.9f);
+                    if (CharacterAudioController.Instance != null) CharacterAudioController.Instance.PlayPickup(transform.position);
                     Destroy(gameObject);
                 }
             }
             else
             {
+                if (CharacterAudioController.Instance != null) CharacterAudioController.Instance.PlayPickup(transform.position);
                 player.GainEnergy(amount);
                 CombatFXHelper.SpawnFloatingText(transform.position, $"+{amount:F0} ENERGY", new Color(0.3f, 0.85f, 1f), 0.9f);
                 Destroy(gameObject);

@@ -79,18 +79,18 @@ public class DayNightCycleManager : MonoBehaviour
             ambientIntensity = 0.95f,
             nightFactor = 0f
         },
-        // Siang (12:30) - Mengikuti setting asli Polytope Environment_Free
+        // Siang (12:30) - Pencahayaan matahari raking realistis & bayangan tajam alami
         new AtmosphereKey
         {
             hour = 12.5f,
-            lightColor = new Color(1.00f, 0.955f, 0.84f, 1f),
-            lightIntensity = 1.38f,
-            lightRot = Quaternion.Euler(50f, -30f, 0f),
-            shadowStrength = 0.86f,
-            fogColor = new Color(0.74f, 0.90f, 0.95f, 1f),
-            fogStart = 35f,
-            fogEnd = 285f,
-            ambientIntensity = 1.05f,
+            lightColor = new Color(1.00f, 0.94f, 0.83f, 1f),
+            lightIntensity = 1.42f,
+            lightRot = Quaternion.Euler(36f, -38f, 0f),
+            shadowStrength = 0.92f,
+            fogColor = new Color(0.75f, 0.83f, 0.90f, 1f),
+            fogStart = 42f,
+            fogEnd = 290f,
+            ambientIntensity = 0.96f,
             nightFactor = 0f
         },
         // Sore (17:30)
@@ -382,7 +382,7 @@ public class DayNightCycleManager : MonoBehaviour
     private static Light FindDirectionalLight()
     {
         if (RenderSettings.sun != null) return RenderSettings.sun;
-        Light[] lights = FindObjectsByType<Light>();
+        Light[] lights = FindObjectsByType<Light>(FindObjectsSortMode.None);
         for (int i = 0; i < lights.Length; i++)
         {
             if (lights[i] != null && lights[i].type == LightType.Directional) return lights[i];

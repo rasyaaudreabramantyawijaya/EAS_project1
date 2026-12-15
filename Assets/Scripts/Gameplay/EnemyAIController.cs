@@ -16,7 +16,9 @@ public class EnemyAIController : MonoBehaviour, IDamageable
     {
         ImpScout,
         ImpCaster,
-        PuglinBrute
+        PuglinBrute,
+        DreadWarlord,
+        AbyssalArchmage
     }
 
     public enum AIState
@@ -45,7 +47,7 @@ public class EnemyAIController : MonoBehaviour, IDamageable
 
     private NavMeshAgent _agent;
     private Animator _animator;
-    private TextMesh _debugLabel;
+    private WorldHealthBar _healthBar;
     private AIState _state = AIState.Patrol;
     private ElementType _elementAura = ElementType.None;
 
@@ -68,8 +70,16 @@ public class EnemyAIController : MonoBehaviour, IDamageable
     private Transform _recentAttacker;
     private float _recentAttackerTimer;
     private Transform _lockedTarget;
+    private bool _enraged;
+    private float _specialAbilityCooldown;
+
+    public bool IsBossArchetype => archetype == EnemyArchetype.DreadWarlord || archetype == EnemyArchetype.AbyssalArchmage;
 
     public AIState CurrentState => _state;
+    public float CurrentHp => _currentHp;
+    public ElementType ElementAura => _elementAura;
+    public WorldHealthBar HealthBar => _healthBar;
+    public string DisplayTitle => GetDisplayTitle();
     public bool IsDead => _state == AIState.Dead;
     public bool IsEngagedOrDamaged =>
         _currentHp < maxHp - 0.5f ||
@@ -119,7 +129,7 @@ public class EnemyAIController : MonoBehaviour, IDamageable
         {
             if (smr != null) smr.updateWhenOffscreen = true;
         }
-        CreateDebugLabel();
+        CreateWorldHealthBar();
     }
 
     public void EnsureAnimatorController(RuntimeAnimatorController controllerFallback)
@@ -211,9 +221,10 @@ public class EnemyAIController : MonoBehaviour, IDamageable
             }
         }
 
+        if (_specialAbilityCooldown > 0f) _specialAbilityCooldown -= Time.deltaTime;
         // --- Decision Making (FSM + Tactical Rules dipengaruhi DDA) ---
         float hpRatio = _currentHp / maxHp;
-        if (hpRatio <= fleeThreshold && _state != AIState.Flee)
+        if (archetype != EnemyArchetype.DreadWarlord && hpRatio <= fleeThreshold && _state != AIState.Flee)
         {
             SwitchState(AIState.Flee);
         }
@@ -227,8 +238,12 @@ public class EnemyAIController : MonoBehaviour, IDamageable
         else if (canSee)
         {
             float stayAttackDist = _state == AIState.Attack ? effectiveAttackRange + 0.55f : effectiveAttackRange;
-            if (archetype == EnemyArchetype.ImpCaster && useTactics && distToTarget < 4.5f)
+            if ((archetype == EnemyArchetype.ImpCaster || archetype == EnemyArchetype.AbyssalArchmage) && useTactics && distToTarget < 4.5f)
             {
+                if (archetype == EnemyArchetype.AbyssalArchmage && _specialAbilityCooldown <= 0f)
+                {
+                    TryArcaneBlinkAway(targetTf.position);
+                }
                 SwitchState(AIState.TakeCover);
             }
             else if (distToTarget <= stayAttackDist)
@@ -372,10 +387,11 @@ public class EnemyAIController : MonoBehaviour, IDamageable
         {
             Collider col = hits[i].collider;
             if (col == null) continue;
-            // Karakter lain (player/NPC/monster lain) tidak membutakan garis pandang AI
+            // Karakter lain (player/NPC/monster/kuda) tidak membutakan garis pandang AI
             if (col.GetComponentInParent<EnemyAIController>() != null) continue;
             if (col.GetComponentInParent<VillageNPCController>() != null) continue;
             if (col.GetComponentInParent<ThirdPersonPlayerController>() != null) continue;
+            if (col.GetComponentInParent<HorseMountController>() != null) continue;
             if (col.isTrigger) continue;
             return false;
         }
@@ -397,7 +413,16 @@ public class EnemyAIController : MonoBehaviour, IDamageable
 
             case AIState.Chase:
                 if (_agent != null) _agent.stoppingDistance = Mathf.Max(0.85f, effectiveReach * 0.65f);
-                SetAgentSpeed(moveSpeed * 1.15f);
+                float chaseMult = 1.15f;
+                if (archetype == EnemyArchetype.DreadWarlord)
+                {
+                    chaseMult = _enraged ? 1.52f : (distToTarget > 5.5f && distToTarget < 14f ? 1.42f : 1.22f);
+                }
+                else if (archetype == EnemyArchetype.AbyssalArchmage)
+                {
+                    chaseMult = 1.18f;
+                }
+                SetAgentSpeed(moveSpeed * chaseMult);
                 SafeSetDestination(targetTf.position);
                 break;
 
@@ -420,9 +445,13 @@ public class EnemyAIController : MonoBehaviour, IDamageable
                 break;
 
             case AIState.Attack:
+                if (archetype == EnemyArchetype.AbyssalArchmage && distToTarget < 3.8f && _specialAbilityCooldown <= 0f)
+                {
+                    TryArcaneBlinkAway(targetTf.position);
+                }
                 if (distToTarget > effectiveReach * 0.88f && _agent != null && _agent.isOnNavMesh)
                 {
-                    SetAgentSpeed(moveSpeed * 0.95f);
+                    SetAgentSpeed(moveSpeed * (_enraged ? 1.18f : 0.95f));
                     SafeSetDestination(targetTf.position);
                 }
                 else if (_agent != null && _agent.isOnNavMesh)
@@ -434,6 +463,12 @@ public class EnemyAIController : MonoBehaviour, IDamageable
                 break;
 
             case AIState.Flee:
+                if (archetype == EnemyArchetype.DreadWarlord)
+                {
+                    // Dread Warlord pantang mundur — justru masuk fase agresif!
+                    SwitchState(AIState.Chase);
+                    break;
+                }
                 SetAgentSpeed(moveSpeed * 1.25f);
                 Vector3 fleeDir = (transform.position - targetTf.position).normalized;
                 Vector3 retreatTarget = Vector3.Lerp(transform.position + fleeDir * 9f, _homeAnchor, 0.35f);
@@ -471,12 +506,16 @@ public class EnemyAIController : MonoBehaviour, IDamageable
 
     private void PerformAttack(Transform targetTf, IDamageable targetDmg, DDAManager dda, float effectiveReach)
     {
-        _attackCooldownTimer = dda != null ? dda.AIAttackCooldown : 1.7f;
+        float baseCd = dda != null ? dda.AIAttackCooldown : 1.7f;
+        if (archetype == EnemyArchetype.DreadWarlord) baseCd *= _enraged ? 0.68f : 0.92f;
+        else if (archetype == EnemyArchetype.AbyssalArchmage) baseCd *= 1.05f;
+        _attackCooldownTimer = Mathf.Max(0.75f, baseCd);
+
         if (_animator != null)
         {
-            int atkType = archetype == EnemyArchetype.ImpCaster
+            int atkType = (archetype == EnemyArchetype.ImpCaster || archetype == EnemyArchetype.AbyssalArchmage)
                 ? 2
-                : (archetype == EnemyArchetype.PuglinBrute ? 1 : (_attackSwingCount % 2));
+                : ((archetype == EnemyArchetype.PuglinBrute || archetype == EnemyArchetype.DreadWarlord) ? 1 : (_attackSwingCount % 2));
             _attackSwingCount++;
             SetAnimIntSafe(_animator, "AttackType", atkType);
             _animator.SetTrigger("Attack");
@@ -485,7 +524,8 @@ public class EnemyAIController : MonoBehaviour, IDamageable
         _pendingAttackTargetTf = targetTf;
         _pendingAttackTargetDmg = targetDmg;
         _pendingAttackReach = effectiveReach;
-        _pendingAttackTimer = archetype == EnemyArchetype.ImpCaster ? 0.18f : 0.22f;
+        _pendingAttackTimer = (archetype == EnemyArchetype.ImpCaster || archetype == EnemyArchetype.AbyssalArchmage) ? 0.18f : 0.24f;
+        CharacterAudioController.Instance?.PlayEnemyAttack(transform.position);
     }
 
     private void ExecutePendingAttackHit()
@@ -498,17 +538,54 @@ public class EnemyAIController : MonoBehaviour, IDamageable
 
         if (archetype == EnemyArchetype.ImpCaster)
         {
-            Vector3 spawnPos = transform.position + Vector3.up * 1.15f + transform.forward * 0.7f;
-            Vector3 dir = (targetTf.position + Vector3.up * 1.0f - spawnPos).normalized;
-            GameObject boltGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            boltGo.name = "EnemyMagicBolt";
-            boltGo.transform.position = spawnPos;
-            boltGo.transform.localScale = Vector3.one * 0.34f;
-            Destroy(boltGo.GetComponent<Collider>());
+            SpawnEnemyBolt(targetTf.position, 0f, 13f, attackDamage, ElementType.Electro, new Color(0.75f, 0.25f, 1f));
+        }
+        else if (archetype == EnemyArchetype.AbyssalArchmage)
+        {
+            // 3-bolt arcane spread volley — memaksa pemain menghindar / bermanuver dengan kuda
+            Color voidTint = new Color(0.68f, 0.22f, 0.98f);
+            SpawnEnemyBolt(targetTf.position, -15f, 15.5f, attackDamage * 0.85f, ElementType.Electro, voidTint);
+            SpawnEnemyBolt(targetTf.position, 0f, 16.5f, attackDamage, ElementType.Pyro, new Color(0.98f, 0.36f, 0.18f));
+            SpawnEnemyBolt(targetTf.position, 15f, 15.5f, attackDamage * 0.85f, ElementType.Electro, voidTint);
+            CombatFXHelper.SpawnDustPuff(transform.position + transform.forward * 0.6f, 6, 1.1f);
+        }
+        else if (archetype == EnemyArchetype.DreadWarlord)
+        {
+            bool slamAttack = (_attackSwingCount % 2 == 0) || _enraged;
+            if (slamAttack)
+            {
+                Color slamCol = _enraged ? new Color(1f, 0.28f, 0.12f) : new Color(0.92f, 0.48f, 0.16f);
+                CombatFXHelper.SpawnBurstRing(transform.position, 4.2f, slamCol, 0.44f);
+                CombatFXHelper.SpawnDustPuff(transform.position, 14, 1.35f);
+                ThirdPersonCamera.Instance?.AddShake(0.32f);
 
-            ProjectileBolt bolt = boltGo.AddComponent<ProjectileBolt>();
-            bolt.speed = 13f;
-            bolt.Launch(dir, attackDamage, ElementType.Electro, isFromPlayer: false, tint: new Color(0.75f, 0.25f, 1f));
+                // AoE shockwave hits player and nearby allies within 4.2m
+                if (ThirdPersonPlayerController.Instance != null && !ThirdPersonPlayerController.Instance.IsDead)
+                {
+                    if (HorizontalDistance(transform.position, ThirdPersonPlayerController.Instance.transform.position) <= 4.3f)
+                    {
+                        ThirdPersonPlayerController.Instance.TakeDamage(attackDamage * (_enraged ? 1.18f : 1.0f), ElementType.Pyro, transform.position, false);
+                    }
+                }
+                for (int i = 0; i < VillageNPCController.AllNpcs.Count; i++)
+                {
+                    VillageNPCController npc = VillageNPCController.AllNpcs[i];
+                    if (npc != null && !npc.IsDead && npc.IsRecruited && HorizontalDistance(transform.position, npc.transform.position) <= 4.3f)
+                    {
+                        npc.TakeDamage(attackDamage * 0.85f, ElementType.Pyro, transform.position, false);
+                    }
+                }
+            }
+            else if (targetDmg != null && !targetDmg.IsDead)
+            {
+                float dist = HorizontalDistance(transform.position, targetTf.position);
+                float dy = Mathf.Abs(targetTf.position.y - transform.position.y);
+                if (dist <= effectiveReach + 1.15f && dy <= 3.8f)
+                {
+                    CombatFXHelper.SpawnSlashArc(transform.position, transform.forward, 3.4f, -18f, new Color(0.98f, 0.36f, 0.14f));
+                    targetDmg.TakeDamage(attackDamage, ElementType.Pyro, transform.position, false);
+                }
+            }
         }
         else if (targetDmg != null && !targetDmg.IsDead)
         {
@@ -518,6 +595,45 @@ public class EnemyAIController : MonoBehaviour, IDamageable
             {
                 targetDmg.TakeDamage(attackDamage, ElementType.None, transform.position, false);
             }
+        }
+    }
+
+    private void SpawnEnemyBolt(Vector3 targetPos, float yawOffsetDeg, float speed, float dmg, ElementType elem, Color tint)
+    {
+        Vector3 spawnPos = transform.position + Vector3.up * 1.25f + transform.forward * 0.75f;
+        Vector3 dir = (targetPos + Vector3.up * 1.0f - spawnPos).normalized;
+        if (Mathf.Abs(yawOffsetDeg) > 0.01f)
+        {
+            dir = Quaternion.Euler(0f, yawOffsetDeg, 0f) * dir;
+        }
+        GameObject boltGo = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        boltGo.name = "EnemyMagicBolt";
+        boltGo.transform.position = spawnPos;
+        boltGo.transform.localScale = Vector3.one * 0.34f;
+        Destroy(boltGo.GetComponent<Collider>());
+
+        ProjectileBolt bolt = boltGo.AddComponent<ProjectileBolt>();
+        bolt.speed = speed;
+        bolt.Launch(dir, dmg, elem, isFromPlayer: false, tint: tint);
+    }
+
+    private void TryArcaneBlinkAway(Vector3 threatPos)
+    {
+        _specialAbilityCooldown = 6.2f;
+        Vector3 away = (transform.position - threatPos);
+        away.y = 0f;
+        if (away.sqrMagnitude < 0.01f) away = -transform.forward;
+        away.Normalize();
+        Vector3 side = Quaternion.Euler(0f, Random.value > 0.5f ? 32f : -32f, 0f) * away;
+        Vector3 dest = transform.position + side * 7.8f;
+
+        if (NavMesh.SamplePosition(dest, out NavMeshHit hit, 4.5f, NavMesh.AllAreas))
+        {
+            CombatFXHelper.SpawnBurstRing(transform.position, 2.4f, new Color(0.68f, 0.25f, 1f), 0.32f);
+            CombatFXHelper.SpawnFloatingText(transform.position, "BLINK!", new Color(0.82f, 0.52f, 1f), 1.05f);
+            if (_agent != null && _agent.enabled) _agent.Warp(hit.position);
+            else transform.position = hit.position;
+            CombatFXHelper.SpawnBurstRing(hit.position, 2.2f, new Color(0.68f, 0.25f, 1f), 0.32f);
         }
     }
 
@@ -547,6 +663,13 @@ public class EnemyAIController : MonoBehaviour, IDamageable
         if (_currentHp <= 0f)
         {
             Die();
+        }
+        else if (archetype == EnemyArchetype.DreadWarlord && !_enraged && (_currentHp / Mathf.Max(1f, maxHp)) <= 0.45f)
+        {
+            _enraged = true;
+            CombatFXHelper.SpawnBurstRing(transform.position, 4.5f, new Color(1f, 0.24f, 0.10f), 0.48f);
+            CombatFXHelper.SpawnFloatingText(transform.position + Vector3.up * 0.5f, "ENRAGED!", new Color(1f, 0.35f, 0.15f), 1.35f);
+            ThirdPersonCamera.Instance?.AddShake(0.28f);
         }
     }
 
@@ -589,7 +712,8 @@ public class EnemyAIController : MonoBehaviour, IDamageable
             _agent.enabled = false;
         }
         foreach (Collider c in GetComponentsInChildren<Collider>()) c.enabled = false;
-        if (_debugLabel != null) _debugLabel.gameObject.SetActive(false);
+        _healthBar?.Hide();
+        CharacterAudioController.Instance?.PlayEnemyDeath(transform.position);
 
         if (DDAManager.Instance != null)
         {
@@ -656,22 +780,48 @@ public class EnemyAIController : MonoBehaviour, IDamageable
             _animator.SetFloat("Speed", _agent.velocity.magnitude, 0.10f, Time.deltaTime);
         }
 
-        if (_debugLabel != null)
+        if (_healthBar != null)
         {
-            bool show = DDAManager.Instance == null || DDAManager.Instance.showAiDebugLabels;
-            _debugLabel.gameObject.SetActive(show);
-            if (show)
+            _healthBar.SetVisible(!IsDead);
+            _healthBar.SetTitle(GetDisplayTitle());
+            _healthBar.SetValue(_currentHp, maxHp);
+
+            bool showState = DDAManager.Instance == null || DDAManager.Instance.showAiDebugLabels;
+            if (showState)
             {
-                int hpPct = Mathf.Clamp(Mathf.RoundToInt((_currentHp / maxHp) * 100f), 0, 100);
-                string aura = _elementAura == ElementType.None ? "" : $" [{_elementAura}]";
-                _debugLabel.text = $"{archetype}\n{_state} | {hpPct}%{aura}";
-                _debugLabel.color = GetStateColor(_state);
-                if (Camera.main != null)
-                {
-                    _debugLabel.transform.rotation = Quaternion.LookRotation(_debugLabel.transform.position - Camera.main.transform.position);
-                }
+                int hpCur = Mathf.CeilToInt(Mathf.Max(0f, _currentHp));
+                int hpMax = Mathf.RoundToInt(maxHp);
+                _healthBar.SetSubtitle($"{_state.ToString().ToUpper()} • {hpCur}/{hpMax}", GetStateColor(_state));
+            }
+            else
+            {
+                _healthBar.SetSubtitle(string.Empty, Color.white);
             }
         }
+    }
+
+    public string GetDisplayTitle()
+    {
+        string baseName;
+        switch (archetype)
+        {
+            case EnemyArchetype.ImpCaster:
+                baseName = "Imp Caster";
+                break;
+            case EnemyArchetype.PuglinBrute:
+                baseName = maxHp >= 150f ? "Puglin Elite" : "Puglin Brute";
+                break;
+            case EnemyArchetype.DreadWarlord:
+                baseName = _enraged ? "Dread Warlord [ENRAGED]" : "Dread Warlord";
+                break;
+            case EnemyArchetype.AbyssalArchmage:
+                baseName = "Abyssal Archmage";
+                break;
+            default:
+                baseName = "Imp Scout";
+                break;
+        }
+        return _elementAura == ElementType.None ? baseName : $"{baseName} [{_elementAura}]";
     }
 
     private Color GetStateColor(AIState st)
@@ -689,28 +839,11 @@ public class EnemyAIController : MonoBehaviour, IDamageable
         }
     }
 
-    private void CreateDebugLabel()
+    private void CreateWorldHealthBar()
     {
-        float invScale = 1f / Mathf.Max(0.25f, transform.localScale.y);
-        float worldHeight = _agent != null && _agent.height > 0.5f ? _agent.height : 2.1f;
-
-        Renderer[] rends = GetComponentsInChildren<Renderer>(true);
-        for (int i = 0; i < rends.Length; i++)
-        {
-            if (rends[i] == null) continue;
-            float top = rends[i].bounds.max.y - transform.position.y;
-            if (top > worldHeight) worldHeight = top;
-        }
-
-        GameObject lbl = new GameObject("AI_State_Label");
-        lbl.transform.SetParent(transform, false);
-        lbl.transform.localScale = Vector3.one * invScale;
-        lbl.transform.localPosition = new Vector3(0f, (worldHeight + 0.45f) * invScale, 0f);
-        _debugLabel = lbl.AddComponent<TextMesh>();
-        _debugLabel.fontSize = 28;
-        _debugLabel.characterSize = 0.06f;
-        _debugLabel.alignment = TextAlignment.Center;
-        _debugLabel.anchor = TextAnchor.LowerCenter;
+        Color fillColor = maxHp >= 150f ? new Color(0.95f, 0.62f, 0.12f, 1f) : RuntimeUI.HpRed;
+        _healthBar = WorldHealthBar.Attach(gameObject, GetDisplayTitle(), fillColor, 0.45f);
+        _healthBar.SetValue(_currentHp, maxHp);
     }
 
     private static bool HasAnimParam(Animator anim, string paramName)

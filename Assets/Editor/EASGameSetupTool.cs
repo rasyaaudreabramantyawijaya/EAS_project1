@@ -756,6 +756,31 @@ public static class EASGameSetupTool
         return state;
     }
 
+    private static AvatarMask CreateOrResetUpperBodyMask(string maskPath)
+    {
+        AvatarMask mask = AssetDatabase.LoadAssetAtPath<AvatarMask>(maskPath);
+        if (mask != null) AssetDatabase.DeleteAsset(maskPath);
+
+        mask = new AvatarMask();
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Root, false);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftLeg, false);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightLeg, false);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftFootIK, false);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightFootIK, false);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Body, true);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.Head, true);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftArm, true);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightArm, true);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftFingers, true);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightFingers, true);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.LeftHandIK, true);
+        mask.SetHumanoidBodyPartActive(AvatarMaskBodyPart.RightHandIK, true);
+
+        AssetDatabase.CreateAsset(mask, maskPath);
+        EditorUtility.SetDirty(mask);
+        return mask;
+    }
+
     private static AnimatorController BuildPlayerAnimatorController(Dictionary<string, AnimationClip> clips)
     {
         AnimatorController ctrl = CreateOrResetController(ControllerDir + "/Player_Animator.controller");
@@ -763,11 +788,15 @@ public static class EASGameSetupTool
         ctrl.AddParameter("VerticalVel", AnimatorControllerParameterType.Float);
         ctrl.AddParameter("IsGrounded", AnimatorControllerParameterType.Bool);
         ctrl.AddParameter("IsDead", AnimatorControllerParameterType.Bool);
+        ctrl.AddParameter("IsMounted", AnimatorControllerParameterType.Bool);
         ctrl.AddParameter("Jump", AnimatorControllerParameterType.Trigger);
         ctrl.AddParameter("Dash", AnimatorControllerParameterType.Trigger);
         ctrl.AddParameter("Attack", AnimatorControllerParameterType.Trigger);
         ctrl.AddParameter("Skill", AnimatorControllerParameterType.Trigger);
         ctrl.AddParameter("Burst", AnimatorControllerParameterType.Trigger);
+        ctrl.AddParameter("MountedAttack", AnimatorControllerParameterType.Trigger);
+        ctrl.AddParameter("MountedHeavy", AnimatorControllerParameterType.Trigger);
+        ctrl.AddParameter("MountedShoot", AnimatorControllerParameterType.Trigger);
         ctrl.AddParameter("Hit", AnimatorControllerParameterType.Trigger);
         ctrl.AddParameter("ComboStep", AnimatorControllerParameterType.Int);
         ctrl.AddParameter("HitType", AnimatorControllerParameterType.Int);
@@ -784,6 +813,9 @@ public static class EASGameSetupTool
         AnimationClip attackClip3 = FindClip(clips, "Sword_Regular_Combo", "Sword_Regular_C", "Sword_Attack");
         AnimationClip attackClip4 = FindClip(clips, "Sword_Heavy_Combo", "Sword_Regular_Combo", "Sword_Attack");
         AnimationClip heavySlashClip = FindClip(clips, "Sword_Dash", "Sword_Heavy_Combo", "Sword_Attack");
+        AnimationClip mountedQuickA = FindClip(clips, "Sword_Regular_A", "Sword_Attack");
+        AnimationClip mountedQuickB = FindClip(clips, "Sword_Regular_B", "Sword_Regular_C", "Sword_Attack");
+        AnimationClip mountedShootClip = FindClip(clips, "Spell_Simple_Shoot", "Pistol_Shoot", "Sword_Regular_A");
 
         AnimationClip dashClip = FindClip(clips, "Roll", "Sprint_Loop");
         AnimationClip jumpStartClip = FindClip(clips, "Jump_Start", "NinjaJump_Start");
@@ -793,6 +825,7 @@ public static class EASGameSetupTool
         AnimationClip hitChestClip = FindClip(clips, "Hit_Chest", "Hit_Knockback", "Idle_Loop");
         AnimationClip hitHeadClip = FindClip(clips, "Hit_Head", "Hit_Chest", "Idle_Loop");
         AnimationClip deathClip = FindClip(clips, "Death01", "Hit_Knockback", "Idle_Loop");
+        AnimationClip mountedRideClip = FindClip(clips, "Driving_Loop", "Sitting_Idle_Loop", "Idle_Loop");
 
         // 1. Smooth 1D Locomotion BlendTree (Idle -> Walk -> Jog -> Sprint) + Foot IK
         AnimatorState locoState = Create1DBlendTreeState(
@@ -802,6 +835,21 @@ public static class EASGameSetupTool
             (jogClip, 1.0f),
             (sprintClip, 1.5f));
         sm.defaultState = locoState;
+
+        // 1b. Horse Riding Seated Pose (Locomotion <-> Mounted_Ride)
+        AnimatorState mountedState = sm.AddState("Mounted_Ride");
+        mountedState.motion = mountedRideClip;
+        mountedState.iKOnFeet = false;
+
+        AnimatorStateTransition locoToMount = locoState.AddTransition(mountedState);
+        locoToMount.hasExitTime = false;
+        locoToMount.duration = 0.12f;
+        locoToMount.AddCondition(AnimatorConditionMode.If, 0f, "IsMounted");
+
+        AnimatorStateTransition mountToLoco = mountedState.AddTransition(locoState);
+        mountToLoco.hasExitTime = false;
+        mountToLoco.duration = 0.12f;
+        mountToLoco.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsMounted");
 
         // 2. Full Jump Cycle: Jump_Start -> Jump_Loop (mid-air) -> Jump_Land -> Locomotion
         AnimatorState jumpStartState = sm.AddState("Jump_Start");
@@ -818,19 +866,21 @@ public static class EASGameSetupTool
         jumpLandState.speed = 1.45f;
         jumpLandState.iKOnFeet = true;
 
-        // Trigger Jump dari AnyState (selama tidak mati)
+        // Trigger Jump dari AnyState (selama tidak mati dan tidak sedang naik kuda)
         AnimatorStateTransition anyToJump = sm.AddAnyStateTransition(jumpStartState);
         anyToJump.hasExitTime = false;
         anyToJump.duration = 0.06f;
         anyToJump.canTransitionToSelf = false;
         anyToJump.AddCondition(AnimatorConditionMode.If, 0f, "Jump");
         anyToJump.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsDead");
+        anyToJump.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsMounted");
 
         // Jatuh dari tebing/tepian tanpa tekan Jump
         AnimatorStateTransition locoToFall = locoState.AddTransition(jumpLoopState);
         locoToFall.hasExitTime = false;
         locoToFall.duration = 0.14f;
         locoToFall.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsGrounded");
+        locoToFall.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsMounted");
         locoToFall.AddCondition(AnimatorConditionMode.Less, -2.6f, "VerticalVel");
 
         AnimatorStateTransition jumpStartToAir = jumpStartState.AddTransition(jumpLoopState);
@@ -868,15 +918,15 @@ public static class EASGameSetupTool
         landToIdle.exitTime = 0.78f;
         landToIdle.duration = 0.12f;
 
-        // 3. Full 4-Hit Sword Combo (Sword_Attack -> Sword_Regular_C -> Sword_Regular_Combo -> Sword_Heavy_Combo) + Heavy Dash-Slash (Q)
-        AddAnyStateAction(sm, locoState, "Attack", attackClip1, 0.06f, 0.88f, stateName: "Attack_1", speed: 1.25f, intParamName: "ComboStep", intParamValue: 0, boolGuardParam: "IsDead", boolGuardExpected: false);
-        AddAnyStateAction(sm, locoState, "Attack", attackClip2, 0.06f, 0.88f, stateName: "Attack_2", speed: 1.25f, intParamName: "ComboStep", intParamValue: 1, boolGuardParam: "IsDead", boolGuardExpected: false);
-        AddAnyStateAction(sm, locoState, "Attack", attackClip3, 0.06f, 0.90f, stateName: "Attack_3", speed: 1.20f, intParamName: "ComboStep", intParamValue: 2, boolGuardParam: "IsDead", boolGuardExpected: false);
-        AddAnyStateAction(sm, locoState, "Attack", attackClip4, 0.06f, 0.90f, stateName: "Attack_4", speed: 1.30f, intParamName: "ComboStep", intParamValue: 3, boolGuardParam: "IsDead", boolGuardExpected: false);
-        AddAnyStateAction(sm, locoState, "Burst", heavySlashClip, 0.05f, 0.88f, stateName: "HeavySlash", speed: 1.25f, boolGuardParam: "IsDead", boolGuardExpected: false);
-        AddAnyStateAction(sm, locoState, "Dash", dashClip, 0.05f, 0.84f, stateName: "Dash", speed: 1.75f, boolGuardParam: "IsDead", boolGuardExpected: false);
-        AddAnyStateAction(sm, locoState, "Hit", hitChestClip, 0.04f, 0.80f, stateName: "Hit_Chest", speed: 1.25f, intParamName: "HitType", intParamValue: 0, boolGuardParam: "IsDead", boolGuardExpected: false);
-        AddAnyStateAction(sm, locoState, "Hit", hitHeadClip, 0.04f, 0.80f, stateName: "Hit_Head", speed: 1.25f, intParamName: "HitType", intParamValue: 1, boolGuardParam: "IsDead", boolGuardExpected: false);
+        // 3. Full 4-Hit Sword Combo + Heavy Dash-Slash (Q) + Dash + Hit (ONLY saat On-Foot / IsMounted == false)
+        AddAnyStateAction(sm, locoState, "Attack", attackClip1, 0.06f, 0.88f, stateName: "Attack_1", speed: 1.25f, intParamName: "ComboStep", intParamValue: 0, boolGuardParam: "IsDead", boolGuardExpected: false, secondBoolGuardParam: "IsMounted", secondBoolGuardExpected: false);
+        AddAnyStateAction(sm, locoState, "Attack", attackClip2, 0.06f, 0.88f, stateName: "Attack_2", speed: 1.25f, intParamName: "ComboStep", intParamValue: 1, boolGuardParam: "IsDead", boolGuardExpected: false, secondBoolGuardParam: "IsMounted", secondBoolGuardExpected: false);
+        AddAnyStateAction(sm, locoState, "Attack", attackClip3, 0.06f, 0.90f, stateName: "Attack_3", speed: 1.20f, intParamName: "ComboStep", intParamValue: 2, boolGuardParam: "IsDead", boolGuardExpected: false, secondBoolGuardParam: "IsMounted", secondBoolGuardExpected: false);
+        AddAnyStateAction(sm, locoState, "Attack", attackClip4, 0.06f, 0.90f, stateName: "Attack_4", speed: 1.30f, intParamName: "ComboStep", intParamValue: 3, boolGuardParam: "IsDead", boolGuardExpected: false, secondBoolGuardParam: "IsMounted", secondBoolGuardExpected: false);
+        AddAnyStateAction(sm, locoState, "Burst", heavySlashClip, 0.05f, 0.88f, stateName: "HeavySlash", speed: 1.25f, boolGuardParam: "IsDead", boolGuardExpected: false, secondBoolGuardParam: "IsMounted", secondBoolGuardExpected: false);
+        AddAnyStateAction(sm, locoState, "Dash", dashClip, 0.05f, 0.84f, stateName: "Dash", speed: 1.75f, boolGuardParam: "IsDead", boolGuardExpected: false, secondBoolGuardParam: "IsMounted", secondBoolGuardExpected: false);
+        AddAnyStateAction(sm, locoState, "Hit", hitChestClip, 0.04f, 0.80f, stateName: "Hit_Chest", speed: 1.25f, intParamName: "HitType", intParamValue: 0, boolGuardParam: "IsDead", boolGuardExpected: false, secondBoolGuardParam: "IsMounted", secondBoolGuardExpected: false);
+        AddAnyStateAction(sm, locoState, "Hit", hitHeadClip, 0.04f, 0.80f, stateName: "Hit_Head", speed: 1.25f, intParamName: "HitType", intParamValue: 1, boolGuardParam: "IsDead", boolGuardExpected: false, secondBoolGuardParam: "IsMounted", secondBoolGuardExpected: false);
 
         // 4. Death & Respawn State
         AnimatorState deadState = sm.AddState("Dead");
@@ -894,8 +944,36 @@ public static class EASGameSetupTool
         deadToLoco.duration = 0.18f;
         deadToLoco.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsDead");
 
+        // 5. Layer 1: UpperBodyCombat (AvatarMask tubuh atas — kaki tetap duduk manis di pelana saat menyerang dari atas kuda!)
+        AvatarMask upperMask = CreateOrResetUpperBodyMask(ControllerDir + "/Player_UpperBody_Mask.mask");
+        ctrl.AddLayer("UpperBodyCombat");
+        AnimatorControllerLayer[] layers = ctrl.layers;
+        layers[1].avatarMask = upperMask;
+        layers[1].blendingMode = AnimatorLayerBlendingMode.Override;
+        layers[1].defaultWeight = 1f;
+        AnimatorStateMachine ubSm = layers[1].stateMachine;
+
+        AnimatorState ubEmpty = ubSm.AddState("UpperBody_Empty");
+        ubEmpty.motion = null;
+        ubSm.defaultState = ubEmpty;
+
+        AddAnyStateAction(ubSm, ubEmpty, "MountedAttack", mountedQuickA, 0.05f, 0.85f, stateName: "Mounted_Attack_1", speed: 1.35f, intParamName: "ComboStep", intParamValue: 0, boolGuardParam: "IsDead", boolGuardExpected: false);
+        AddAnyStateAction(ubSm, ubEmpty, "MountedAttack", mountedQuickB, 0.05f, 0.85f, stateName: "Mounted_Attack_2", speed: 1.30f, intParamName: "ComboStep", intParamValue: 1, boolGuardParam: "IsDead", boolGuardExpected: false);
+        AddAnyStateAction(ubSm, ubEmpty, "MountedAttack", mountedQuickA, 0.05f, 0.85f, stateName: "Mounted_Attack_3", speed: 1.40f, intParamName: "ComboStep", intParamValue: 2, boolGuardParam: "IsDead", boolGuardExpected: false);
+        AddAnyStateAction(ubSm, ubEmpty, "MountedAttack", mountedQuickB, 0.05f, 0.85f, stateName: "Mounted_Attack_4", speed: 1.40f, intParamName: "ComboStep", intParamValue: 3, boolGuardParam: "IsDead", boolGuardExpected: false);
+        AddAnyStateAction(ubSm, ubEmpty, "MountedHeavy", heavySlashClip, 0.05f, 0.86f, stateName: "Mounted_Heavy", speed: 1.35f, boolGuardParam: "IsDead", boolGuardExpected: false);
+        AddAnyStateAction(ubSm, ubEmpty, "MountedShoot", mountedShootClip, 0.04f, 0.82f, stateName: "Mounted_Shoot", speed: 1.45f, boolGuardParam: "IsDead", boolGuardExpected: false);
+        AddAnyStateAction(ubSm, ubEmpty, "Skill", mountedShootClip, 0.04f, 0.82f, stateName: "Skill_Shoot", speed: 1.45f, boolGuardParam: "IsDead", boolGuardExpected: false);
+
+        // Pastikan state upper body tanpa foot IK agar tidak menarik kaki dari pelana
+        for (int s = 0; s < ubSm.states.Length; s++)
+        {
+            ubSm.states[s].state.iKOnFeet = false;
+        }
+        ctrl.layers = layers;
+
         Debug.Log($"[Project EAS Anim] Player Upgraded -> BlendTree(Idle={DescribeClip(idleClip)}, Walk={DescribeClip(walkClip)}, Jog={DescribeClip(jogClip)}, Sprint={DescribeClip(sprintClip)}), " +
-                  $"Jump({DescribeClip(jumpStartClip)}->{DescribeClip(jumpLoopClip)}->{DescribeClip(jumpLandClip)}), Combo({DescribeClip(attackClip1)}/{DescribeClip(attackClip2)}/{DescribeClip(attackClip3)}/{DescribeClip(attackClip4)}), Heavy={DescribeClip(heavySlashClip)}, Death={DescribeClip(deathClip)}");
+                  $"Jump({DescribeClip(jumpStartClip)}->{DescribeClip(jumpLoopClip)}->{DescribeClip(jumpLandClip)}), Combo({DescribeClip(attackClip1)}/{DescribeClip(attackClip2)}/{DescribeClip(attackClip3)}/{DescribeClip(attackClip4)}), Heavy={DescribeClip(heavySlashClip)}, UpperBodyMounted=Ready, Death={DescribeClip(deathClip)}");
         EditorUtility.SetDirty(ctrl);
         return ctrl;
     }
@@ -1099,7 +1177,9 @@ public static class EASGameSetupTool
         string intParamName = null,
         int? intParamValue = null,
         string boolGuardParam = null,
-        bool? boolGuardExpected = null)
+        bool? boolGuardExpected = null,
+        string secondBoolGuardParam = null,
+        bool? secondBoolGuardExpected = null)
     {
         AnimatorState state = sm.AddState(string.IsNullOrEmpty(stateName) ? triggerParam : stateName);
         state.motion = clip;
@@ -1118,6 +1198,10 @@ public static class EASGameSetupTool
         if (!string.IsNullOrEmpty(boolGuardParam) && boolGuardExpected.HasValue)
         {
             fromAny.AddCondition(boolGuardExpected.Value ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot, 0f, boolGuardParam);
+        }
+        if (!string.IsNullOrEmpty(secondBoolGuardParam) && secondBoolGuardExpected.HasValue)
+        {
+            fromAny.AddCondition(secondBoolGuardExpected.Value ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot, 0f, secondBoolGuardParam);
         }
 
         AnimatorStateTransition toReturn = state.AddTransition(returnState);
@@ -2594,6 +2678,10 @@ public static class EASGameSetupTool
         {
             sys.AddComponent<GameLoopManager>();
         }
+        if (sys.GetComponent<GameUIManager>() == null)
+        {
+            sys.AddComponent<GameUIManager>();
+        }
 
         SetupDayNightCycleInScene(sys);
         EditorUtility.SetDirty(sys);
@@ -2642,7 +2730,7 @@ public static class EASGameSetupTool
         Light sun = RenderSettings.sun;
         if (sun == null)
         {
-            Light[] lights = Object.FindObjectsByType<Light>();
+            Light[] lights = Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
             for (int i = 0; i < lights.Length; i++)
             {
                 if (lights[i] != null && lights[i].type == LightType.Directional)

@@ -31,6 +31,7 @@ public class VillageNPCController : MonoBehaviour, IDamageable
     private Animator _animator;
     private Transform _weaponGrip;
     private TextMesh _statusLabel;
+    private WorldHealthBar _healthBar;
 
     private Vector3 _origin;
     private Quaternion _originRot;
@@ -54,6 +55,7 @@ public class VillageNPCController : MonoBehaviour, IDamageable
     public bool IsDead => !_isRecruited || _isDowned;
     public Transform Transform => transform;
     public float CurrentHp => _currentHp;
+    public WorldHealthBar HealthBar => _healthBar;
     public string CurrentActivityText
     {
         get
@@ -152,6 +154,8 @@ public class VillageNPCController : MonoBehaviour, IDamageable
         _originRot = transform.rotation;
         SetWeaponDrawn(false);
         CreateStatusLabel();
+        _healthBar = WorldHealthBar.Attach(gameObject, $"[ALLY] {displayName}", RuntimeUI.HpGreen, 0.38f);
+        _healthBar.SetVisible(false);
 
         if (_agent != null) _agent.speed = 1.85f;
         SyncAnimatorBaseParams();
@@ -220,6 +224,7 @@ public class VillageNPCController : MonoBehaviour, IDamageable
             SetAnimTriggerSafe(_animator, "Cheer");
         }
 
+        CharacterAudioController.Instance?.PlayUiClick();
         CombatFXHelper.SpawnFloatingText(transform.position + Vector3.up * 0.9f, $"{displayName} BERGABUNG!", new Color(0.35f, 1f, 0.55f), 1.15f);
     }
 
@@ -257,6 +262,7 @@ public class VillageNPCController : MonoBehaviour, IDamageable
             }
         }
 
+        CharacterAudioController.Instance?.PlayUiClick();
         CombatFXHelper.SpawnFloatingText(transform.position + Vector3.up * 0.8f, $"{displayName} kembali ke desa", Color.white, 0.95f);
     }
 
@@ -646,30 +652,43 @@ public class VillageNPCController : MonoBehaviour, IDamageable
 
     private void UpdateStatusLabel()
     {
-        if (_statusLabel == null) return;
-
         ThirdPersonPlayerController player = ThirdPersonPlayerController.Instance;
         float distToPlayer = player != null ? Vector3.Distance(transform.position, player.transform.position) : 99f;
 
-        bool visible = _isRecruited || distToPlayer <= 6.0f;
+        if (_isRecruited)
+        {
+            if (_statusLabel != null) _statusLabel.gameObject.SetActive(false);
+            if (_healthBar != null)
+            {
+                _healthBar.SetVisible(true);
+                _healthBar.SetTitle($"[ALLY] {displayName}");
+                if (_isDowned)
+                {
+                    _healthBar.SetFillColor(RuntimeUI.StaminaYellow);
+                    _healthBar.SetValue(1f - Mathf.Clamp01(_downedTimer / 10f), 1f);
+                    _healthBar.SetSubtitle($"RECOVERING {_downedTimer:F0}s", RuntimeUI.StaminaYellow);
+                }
+                else
+                {
+                    _healthBar.SetFillColor(RuntimeUI.HpGreen);
+                    _healthBar.SetValue(_currentHp, maxHp);
+                    _healthBar.SetSubtitle($"{Mathf.CeilToInt(_currentHp)}/{Mathf.RoundToInt(maxHp)} • {CurrentActivityText}", new Color(0.65f, 0.98f, 0.78f));
+                }
+            }
+            return;
+        }
+
+        if (_healthBar != null) _healthBar.SetVisible(false);
+        if (_statusLabel == null) return;
+
+        bool visible = distToPlayer <= 6.0f;
         _statusLabel.gameObject.SetActive(visible);
         if (!visible) return;
 
-        if (_isRecruited)
-        {
-            int hpPct = Mathf.Clamp(Mathf.RoundToInt((_currentHp / Mathf.Max(1f, maxHp)) * 100f), 0, 100);
-            _statusLabel.text = _isDowned
-                ? $"[ALLY] {displayName}\nRECOVER {_downedTimer:F0}s"
-                : $"[ALLY] {displayName} ({hpPct}%)";
-            _statusLabel.color = _isDowned ? Color.yellow : new Color(0.4f, 1f, 0.65f);
-        }
-        else
-        {
-            _statusLabel.text = distToPlayer <= recruitPromptRadius
-                ? $"{displayName}\n[E] Ajak Bertarung"
-                : displayName;
-            _statusLabel.color = distToPlayer <= recruitPromptRadius ? new Color(0.95f, 0.9f, 0.45f) : Color.white;
-        }
+        _statusLabel.text = distToPlayer <= recruitPromptRadius
+            ? $"{displayName}\n[E] Ajak Bertarung"
+            : displayName;
+        _statusLabel.color = distToPlayer <= recruitPromptRadius ? new Color(0.95f, 0.9f, 0.45f) : Color.white;
 
         if (Camera.main != null)
         {

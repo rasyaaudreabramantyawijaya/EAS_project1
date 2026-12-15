@@ -40,6 +40,16 @@ public class TerritoryCaptureZone : MonoBehaviour
     {
         CreateBeaconVisuals();
         if (GameLoopManager.Instance != null) GameLoopManager.Instance.RegisterTerritory(this);
+
+        // Register any pre-placed scene defenders/bosses assigned to this territory
+        for (int i = 0; i < EnemyAIController.ActiveEnemies.Count; i++)
+        {
+            EnemyAIController e = EnemyAIController.ActiveEnemies[i];
+            if (e != null && !e.IsDead && e.ownerTerritory == this && !_defenders.Contains(e))
+            {
+                _defenders.Add(e);
+            }
+        }
     }
 
     private void Update()
